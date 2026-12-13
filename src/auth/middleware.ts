@@ -22,13 +22,12 @@ export type AppEnv = {
 
 /** Parse and validate configuration once per isolate; re-validated on change. */
 export const configMiddleware = createMiddleware<AppEnv>(async (c, next) => {
-  c.set("requestId", c.req.header("cf-ray") ?? crypto.randomUUID());
+  c.set("requestId", crypto.randomUUID());
   try {
     c.set("config", parseConfig(c.env));
   } catch (error) {
     logEvent("error", "config_invalid", {
       requestId: c.get("requestId"),
-      message: error instanceof Error ? error.message : "unknown",
     });
     return c.json({ error: "server_configuration_error" }, 500);
   }

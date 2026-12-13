@@ -13,12 +13,20 @@ export interface RestUpstreamRequest {
   method: string;
   path: string;
   authorization: string;
+  traceparent?: string;
+  requestId?: string;
+  baggage?: string;
+  marker?: string;
   body?: unknown;
 }
 
 export interface AuthUpstreamRequest {
   path: string;
   authorization: string;
+  traceparent?: string;
+  requestId?: string;
+  baggage?: string;
+  marker?: string;
   body: string;
 }
 
@@ -113,6 +121,10 @@ export function installDoubles(): DoublesState {
         state.seen.introspect.push({
           path: opts.path,
           authorization: headers.authorization ?? "",
+          traceparent: headers.traceparent,
+          requestId: headers["x-request-id"],
+          baggage: headers.baggage,
+          marker: headers["x-messijo-mcp"],
           body: String(opts.body ?? ""),
         });
         if (state.concealOAuthRoutes) {
@@ -142,6 +154,10 @@ export function installDoubles(): DoublesState {
         state.seen.exchange.push({
           path: opts.path,
           authorization: headers.authorization ?? "",
+          traceparent: headers.traceparent,
+          requestId: headers["x-request-id"],
+          baggage: headers.baggage,
+          marker: headers["x-messijo-mcp"],
           body: String(opts.body ?? ""),
         });
         if (state.concealOAuthRoutes) {
@@ -177,12 +193,20 @@ export function installDoubles(): DoublesState {
           method: opts.method,
           path: opts.path,
           authorization: headers.authorization ?? "",
+          traceparent: headers.traceparent,
+          requestId: headers["x-request-id"],
+          baggage: headers.baggage,
+          marker: headers["x-messijo-mcp"],
           body: typeof opts.body === "string" ? opts.body : undefined,
         });
         const outcome = state.rest({
           method: opts.method,
           path: opts.path,
           authorization: headers.authorization ?? "",
+          traceparent: headers.traceparent,
+          requestId: headers["x-request-id"],
+          baggage: headers.baggage,
+          marker: headers["x-messijo-mcp"],
           body: opts.body,
         });
         let finalOutcome = outcome;
@@ -191,7 +215,7 @@ export function installDoubles(): DoublesState {
         }
         return {
           statusCode: finalOutcome.status,
-          data: typeof finalOutcome.body === "string" ? finalOutcome.body : JSON.stringify(finalOutcome.body),
+          data: finalOutcome.status === 204 ? "" : typeof finalOutcome.body === "string" ? finalOutcome.body : JSON.stringify(finalOutcome.body),
           responseOptions: { headers: { "content-type": "application/json" } },
         };
       })

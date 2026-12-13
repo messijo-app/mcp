@@ -1,6 +1,6 @@
 {
-  "api_revision": "sha256:4dca13e61ead99cff6ab6f069a4a9d6c7a6ea38b689e9ce8a96bc2f1c0ade8d1",
-  "fixture_sha256": "ed4ca73176ccf84e22c0a8c664b60145b9a867c87fbb283eaeddd00801796f27",
+  "api_revision": "sha256:52f4e5cc6b4a88bece66b08fa24afe5cb3b8cc4222175f30d9230bbf2b8f6db8",
+  "fixture_sha256": "3c908bd16b6d54b6b9c924b5a187840fb56c37baeb8d155cf61ad07156bef80c",
   "payload": {
     "consumer": "mcp-worker",
     "contract_version": 1,
@@ -98,6 +98,7 @@
     "metadata": {
       "authorization_endpoint": "https://auth.messijo.com/oauth/authorize",
       "authorization_response_iss_parameter_supported": true,
+      "client_id_metadata_document_supported": true,
       "code_challenge_methods_supported": [
         "S256"
       ],
@@ -128,7 +129,7 @@
         "client_secret_basic"
       ]
     },
-    "rest_contract_version": "0.3.0",
+    "rest_contract_version": "0.8.1",
     "revocation": {
       "active_grant_rechecked_for_introspection_exchange_and_every_rest_call": true,
       "endpoint": "https://auth.messijo.com/oauth/revoke",

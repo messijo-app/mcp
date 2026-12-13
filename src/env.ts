@@ -1,4 +1,8 @@
 export interface Env {
+  ENVIRONMENT?: "production" | "staging";
+  VERSION?: WorkerVersionMetadata;
+  WORKFLOW_HMAC_KEY?: string;
+  WORKFLOW_DISABLED?: string;
   /** Active confidential-client secret for `client_secret_basic` as `messijo-mcp-worker`. */
   MCP_WORKER_CLIENT_SECRET: string;
   /** Retiring secret, accepted only before the rotation deadline. */

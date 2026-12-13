@@ -10,7 +10,7 @@ import {
 /**
  * Conformance source of truth: the vendored producer fixture. The guard
  * asserts the embedded fixture digest and producer revision match the
- * recorded constants, and that the file itself is byte-identical to the
+ * recorded constants, and that the serialized module matches the
  * verified revision, so any accidental fixture edit fails loudly.
  */
 describe("vendored fixture guard", () => {
@@ -31,6 +31,7 @@ describe("vendored fixture guard", () => {
 
   it("exposes metadata, claims, introspection, worker, and route policy sections", () => {
     const payload = FIXTURE_PAYLOAD;
+    expect(payload.metadata.client_id_metadata_document_supported).toBe(true);
     expect(payload.metadata.issuer).toBe("https://auth.messijo.com");
     expect(payload.metadata.jwks_uri).toBe("https://auth.messijo.com/.well-known/jwks.json");
     expect(payload.mcp_access_token.token_use).toBe("mcp_access");
@@ -48,6 +49,6 @@ describe("vendored fixture guard", () => {
       "https://api.messijo.com/oauth/worker-delegation",
     );
     expect(payload.route_policy.length).toBeGreaterThan(50);
-    expect(payload.rest_contract_version).toBe("0.3.0");
+    expect(payload.rest_contract_version).toBe("0.8.1");
   });
 });

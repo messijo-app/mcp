@@ -3,7 +3,7 @@
  *
  * Derived from the vendored producer fixture
  * (`test/fixtures/oauth/mcp-producer-contract-v1.json`, producer revision
- * sha256:4dca13e6…) and the first-release tool table in
+ * sha256:52f4e5cc…) and the first-release tool table in
  * `docs/mcp-worker-implementation-handoff.md`. The `controller`/`policyAction`
  * pair identifies the fixture's route_policy entry so conformance tests can
  * cross-check every delegated route against the producer's decisions.
@@ -20,6 +20,8 @@ export interface RouteEntry {
   pathTemplate: string;
   /** Input parameters substituted into the path (all required when present). */
   pathParams: string[];
+  /** Static REST routes that take precedence over a trailing {id}. */
+  reservedIds?: readonly string[];
   minScope: MinScope;
   isMutation: boolean;
   /** Fixture route_policy entry this route is derived from. */
@@ -96,6 +98,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     method: "GET",
     pathTemplate: "/api/orgs/{organization_id}/keywords/{id}",
     pathParams: ["organization_id", "id"],
+    reservedIds: ["lenses"],
     minScope: "messijo:read",
     isMutation: false,
     controller: "MessijoWeb.KeywordController",
@@ -112,7 +115,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     isMutation: true,
     controller: "MessijoWeb.KeywordController",
     policyAction: "create",
-    description: "Create a keyword. Non-idempotent: do not automatically retry on failure.",
+    description: "Create a keyword. Also supply value (1–32 characters) and type (simple|compound) in params. Non-idempotent: do not automatically retry on failure.",
   },
   {
     tool: "keywords",
@@ -124,7 +127,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     isMutation: true,
     controller: "MessijoWeb.KeywordController",
     policyAction: "update",
-    description: "Update a keyword. Non-idempotent: do not automatically retry on failure.",
+    description: "Update keyword settings. Preserve part count and order. Part values can be omitted or repeated unchanged. Omit the top-level value and type. Non-idempotent: do not automatically retry on failure.",
   },
   {
     tool: "keywords",
@@ -157,6 +160,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     method: "GET",
     pathTemplate: "/api/orgs/{organization_id}/keywords/{keyword_id}/events/{id}",
     pathParams: ["organization_id", "keyword_id", "id"],
+    reservedIds: ["full", "totals"],
     minScope: "messijo:read",
     isMutation: false,
     controller: "MessijoWeb.KeywordEventController",
@@ -248,7 +252,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     isMutation: true,
     controller: "MessijoWeb.KeywordLensController",
     policyAction: "create",
-    description: "Create a lens for a keyword. Non-idempotent: do not automatically retry on failure.",
+    description: "Create a lens for a keyword. Body: name (1–32 characters), prompt (1–200 characters), enabled (boolean). Non-idempotent: do not automatically retry on failure.",
   },
   {
     tool: "lenses",
@@ -260,7 +264,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     isMutation: true,
     controller: "MessijoWeb.KeywordLensController",
     policyAction: "update",
-    description: "Update a lens. Non-idempotent: do not automatically retry on failure.",
+    description: "Update a lens. Changing the prompt deletes prior results. Body: name (1–32 characters), prompt (1–200 characters), enabled (boolean). Non-idempotent: do not automatically retry on failure.",
   },
   {
     tool: "lenses",
@@ -284,7 +288,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     isMutation: true,
     controller: "MessijoWeb.KeywordLensController",
     policyAction: "start",
-    description: "Start a lens run. Non-idempotent: do not automatically retry on failure.",
+    description: "Start a lens run. Evaluations consume quota. Non-idempotent: do not automatically retry on failure.",
   },
   {
     tool: "lenses",
@@ -328,6 +332,7 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     method: "GET",
     pathTemplate: "/api/orgs/{organization_id}/keywords/{keyword_id}/lenses/{lens_id}/results/{id}",
     pathParams: ["organization_id", "keyword_id", "lens_id", "id"],
+    reservedIds: ["pending", "totals"],
     minScope: "messijo:read",
     isMutation: false,
     controller: "MessijoWeb.KeywordLensResultController",

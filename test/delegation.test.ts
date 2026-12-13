@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig, type Env } from "../src/env";
 import { authServerPost, AuthServerError } from "../src/auth/client";
 import { DelegationContext } from "../src/delegation/exchange";
@@ -177,6 +177,51 @@ describe("REST delegation", () => {
       restCall(ctx, { method: "POST", path: "/api/orgs/o1/keywords", isMutation: true }),
     ).rejects.toBeInstanceOf(RestTransportError);
     expect(restCalls).toBe(1);
+  });
+
+  it.each([401, 403, 422, 503])("does not replay a mutation on %i", async (status) => {
+    const { ctx } = await makeDelegationContext();
+    const body = { error: "rejected" };
+    doubles().rest = () => ({ status, body });
+    const result = await restCall(ctx, { method: "POST", path: "/api/orgs/o1/keywords", isMutation: true });
+    expect(result).toEqual({ status, body });
+    expect(doubles().counts.rest).toBe(1);
+    expect(doubles().counts.exchange).toBe(1);
+    await ctx.getBackendToken();
+    expect(doubles().counts.exchange).toBe(status === 401 || status === 403 ? 2 : 1);
+  });
+
+  it("bounds a dispatched mutation and never replays a timeout", async () => {
+    const { ctx } = await makeDelegationContext();
+    await ctx.getBackendToken();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new DOMException("timeout", "TimeoutError"));
+    try {
+      await expect(restCall(ctx, {
+        method: "PUT", path: "/api/orgs/o1/keywords/k1", isMutation: true,
+      })).rejects.toBeInstanceOf(RestTransportError);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0]![1]).toMatchObject({
+        signal: expect.any(AbortSignal), redirect: "manual",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("does not replay a mutation when reading the response fails", async () => {
+    const { ctx } = await makeDelegationContext();
+    await ctx.getBackendToken();
+    const failedResponse = new Response("truncated");
+    vi.spyOn(failedResponse, "text").mockRejectedValue(new Error("stream error"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(failedResponse);
+    try {
+      await expect(restCall(ctx, {
+        method: "DELETE", path: "/api/orgs/o1/keywords/k1", isMutation: true,
+      })).rejects.toBeInstanceOf(RestTransportError);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("re-authenticates once on REST 401 and surfaces the final error", async () => {

@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "./app";
-import { postMcp, signMcpToken, toolCallRequest } from "./helpers";
+import { examples } from "./action-examples";
+import { postMcp, signMcpToken, toolCallRequest, rpcBody, toolResult } from "./helpers";
 import { doubles, installDoubles, resetDoubles } from "./doubles";
 import { resetIntrospectionCache } from "../src/auth/introspection";
 import { resetJwksCache } from "../src/auth/jwks";
@@ -104,18 +105,30 @@ describe("route conformance: literal method + final URL for every route entry", 
     for (const entry of ROUTE_TABLE) {
       const key = `${entry.tool}.${entry.action}`;
       const expected = CONFORMANCE[key]!;
-      const args: Record<string, unknown> = { action: entry.action };
+      const { params, status } = examples[key]!;
+      const args: Record<string, unknown> = { action: entry.action, params };
       for (const param of entry.pathParams) {
         args[param] = INPUTS[param as keyof typeof INPUTS];
       }
 
       doubles().seen.rest.length = 0;
-      await postMcp(app, token, toolCallRequest(entry.tool, args));
+      doubles().rest = () => ({ status, body: status === 204 ? null : { id: "res-D" } });
+      const response = await postMcp(app, token, toolCallRequest(entry.tool, args));
+      expect(toolResult(await rpcBody(response)), key).toEqual({
+        status, isError: false, body: status === 204 ? null : { id: "res-D" },
+      });
 
       const rest = doubles().seen.rest;
       expect(rest, `${key} must make exactly one REST call`).toHaveLength(1);
       expect(rest[0]!.method, `${key} method`).toBe(expected.method);
-      expect(rest[0]!.path, `${key} path`).toBe(expected.path);
+      const url = new URL(rest[0]!.path, "https://api.test");
+      expect(url.pathname, `${key} path`).toBe(expected.path);
+      const query = entry.isMutation ? {} : Object.fromEntries(
+        Object.entries(params ?? {}).map(([name, value]) => [name, String(value)]),
+      );
+      expect(Object.fromEntries(url.searchParams), `${key} filters`).toEqual(query);
+      const body = rest[0]!.body ? JSON.parse(String(rest[0]!.body)) : undefined;
+      expect(body, `${key} body`).toEqual(entry.isMutation ? params : undefined);
     }
   });
 });

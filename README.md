@@ -1,8 +1,12 @@
-# messijo MCP Worker
+# Messijo MCP Worker (Beta)
 
 Hono-based Cloudflare Worker that exposes the Messijo REST API as a
 Model Context Protocol (MCP) server at `https://mcp.messijo.com/mcp`
 (Streamable HTTP, stateless sessions).
+
+The Beta groups 28 actions into seven tools. We want to learn which actions
+agents use together so we can design more focused tools for common workflows.
+Public setup is pending the [release checks](docs/beta-release.md).
 
 The Worker plays two OAuth roles simultaneously:
 
@@ -14,15 +18,19 @@ The Worker plays two OAuth roles simultaneously:
    introspect MCP tokens and to exchange them for short-lived
    `worker_backend` tokens (RFC 8693) used against `https://api.messijo.com`.
 
+The [workflow report](docs/workflow-analysis.md) counts tool calls in Cloudflare
+Workers Logs and links sampled requests to API transactions in Sentry.
+The two services control collection independently.
+
 ## Pinned contracts
 
 All behavior is derived from the producer contract, never from API source code:
 
-- Producer revision: `sha256:4dca13e61ead99cff6ab6f069a4a9d6c7a6ea38b689e9ce8a96bc2f1c0ade8d1`
+- Producer revision: `sha256:52f4e5cc6b4a88bece66b08fa24afe5cb3b8cc4222175f30d9230bbf2b8f6db8`
 - Fixture: `test/fixtures/oauth/mcp-producer-contract-v1.json`
   (fixture version 1, `fixture_sha256`
-  `ed4ca73176ccf84e22c0a8c664b60145b9a867c87fbb283eaeddd00801796f27`)
-- REST contract: `0.3.0` (`https://api.messijo.com`)
+  `3c908bd16b6d54b6b9c924b5a187840fb56c37baeb8d155cf61ad07156bef80c`)
+- REST contract: `0.8.1` (`https://api.messijo.com`)
 - Handoff docs: `docs/mcp-worker-oauth-producer-handoff.md`,
   `docs/mcp-worker-implementation-handoff.md`
 
@@ -30,9 +38,21 @@ A guard test (`test/fixture-guard.test.ts`) fails if the vendored fixture is
 edited. If the producer revision changes, the Worker must be re-verified
 against the new fixture before deployment.
 
+For a release, run `node test/verify-release.mjs /path/to/api` with Node 24
+from this directory alongside the Worker suite. The check compares all three
+OAuth files byte for byte and pins the released OpenAPI artifact. It checks
+route policy for all 28 actions, the 27 published methods and path templates,
+required inputs, examples, query names and successful response classes.
+Pass the generated marketing directory as a second argument to validate
+the six published routes, search indexes, action permissions and examples
+(`node test/verify-release.mjs /path/to/api /path/to/web/apps/marketing/dist`).
+The authenticated `GET /api/users/current` is absent from public OpenAPI.
+Verify that route and actual responses in the API delegation tests before
+recording compatibility evidence. A successful local check alone is insufficient.
+
 ## Requirements
 
-- Node 20+
+- Node 24 for release verification and workflow reports
 - pnpm 9+
 - Wrangler 4 (installed as a dev dependency)
 
@@ -74,6 +94,8 @@ Base URLs (auth server, MCP resource, REST API) come from `vars` in
 pnpm test         # Vitest on the Workers runtime (vitest-pool-workers)
 pnpm test:watch
 pnpm typecheck
+pnpm test test/workflow-report.test.mjs
+node test/verify-release.mjs /path/to/api
 ```
 
 Tests execute inside workerd. Upstream HTTP (authorization server + REST API)
@@ -96,21 +118,60 @@ access is required. The suite covers:
 
 ## Deployment
 
-Wrangler 4 no longer supports `environments` in a single config, so each
-deployment target has its own config:
+Each deployment target has its own Wrangler configuration.
 
 | Target | Config | Domain |
 | --- | --- | --- |
 | Production | `wrangler.jsonc` | `mcp.messijo.com` |
-| Staging | `wrangler.staging.jsonc` | `staging.mcp.messijo.com` |
+| Staging | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
+
+Use `pnpm run deploy` for production only after the [release checks](docs/beta-release.md).
+Deploy the staging MCP Worker with a verified staging profile.
 
 ```bash
-pnpm deploy          # production
-pnpm deploy:staging  # staging
+pnpm run deploy:staging --profile "$STAGING_PROFILE"
 ```
 
-Both assume DNS for the custom domain is managed in the same Cloudflare
+These assume DNS for the custom domain is managed in the same Cloudflare
 account (Wrangler creates the custom-domain route on first deploy).
+
+### Provisioning staging
+
+Set `STAGING_PROFILE` to the staging profile name and verify the account
+before deployment. This version of `wrangler whoami` reads the active
+directory profile and rejects `--profile`. Use `wrangler auth activate`
+in an isolated directory to check a named profile, then remove that
+binding with `wrangler auth deactivate`. Keep staging secrets separate.
+`mcp-staging` needs the staging API client secret and its own workflow key.
+Preview URLs and workers.dev routes are disabled.
+
+The API server handles OAuth directly in both environments. In staging,
+`auth.staging.messijo.com` and `api.staging.messijo.com` must reach the
+staging API server with valid TLS for each name. Preserve the issuer
+Host when forwarding to Phoenix. Configure the API and dashboard together.
+
+| Setting | Staging value |
+| --- | --- |
+| API `OAUTH_ISSUER` and dashboard `VITE_OAUTH_BASE_URL` | `https://auth.staging.messijo.com` |
+| API `OAUTH_MCP_RESOURCE` | `https://mcp.staging.messijo.com/mcp` |
+| API `OAUTH_WORKER_BACKEND_RESOURCE` | `https://api.staging.messijo.com/oauth/worker-delegation` |
+| API `DASHBOARD_BASE_URL` | `https://app.staging.messijo.com` |
+
+Verify the deployed consumer revisions, then run the staging checks from this checkout with Node 24 and the Worker dependencies installed.
+
+```sh
+node scripts/check-discovery.mjs staging --extended
+```
+
+The command checks discovery, public keys, the REST contract, the SDK's first
+request, access without a valid token and consent preflights from two origins.
+It uses no account credentials, follows no redirects and exits nonzero if any
+check fails. A 401 passes only where the request should be rejected.
+Once all checks pass, follow the signed-in walkthrough in the
+[release checklist](docs/beta-release.md).
+Staging sets `WORKFLOW_DISABLED=true`. Before deploying production, verify
+access and retention or disable collection there as well. See the
+[collection controls](docs/workflow-analysis.md#collection-and-access).
 
 ## Secrets and configuration
 
@@ -120,6 +181,7 @@ secrets manager such as Doppler):
 | Secret | Purpose |
 | --- | --- |
 | `MCP_WORKER_CLIENT_SECRET` | Active 256-bit client secret for `client_secret_basic` (generate with the API repo's `scripts/generate-mcp-worker-secret.sh`) |
+| `WORKFLOW_HMAC_KEY` | Independent random 256-bit secret for workflow pseudonyms. See the [rotation and access policy](docs/workflow-analysis.md). |
 | `MCP_WORKER_CLIENT_SECRET_RETIRING` | Previous secret, accepted only during the rotation overlap |
 | `MCP_WORKER_CLIENT_SECRET_RETIRING_VALID_UNTIL` | Absolute Unix-seconds deadline for the retiring secret |
 
@@ -144,8 +206,8 @@ Vars (in the wrangler configs): `AUTH_BASE_URL`, `REST_API_BASE_URL`,
 The API's `OAUTH_SYSTEM_ENABLED=false` hard-disables the OAuth surface: OAuth
 routes are concealed (404) and worker-backend tokens are rejected by REST.
 This Worker fails closed with clear MCP-level errors and does not retry-storm.
-Full rollback: disable the Worker route and set `OAUTH_SYSTEM_ENABLED=false`
-on the API.
+Restore the last compatible Worker and API releases for a normal rollback.
+Reserve system-wide OAuth shutdown for coordinated incident response.
 
 ## Compatibility gate
 

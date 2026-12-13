@@ -4,6 +4,7 @@ import type { AppEnv } from "./auth/middleware";
 import { configMiddleware, mcpAuthMiddleware } from "./auth/middleware";
 import { DelegationContext } from "./delegation/exchange";
 import { buildMcpServer } from "./mcp/server";
+import { observeCalls, type Invocation } from "./workflow";
 import { logEvent } from "./log";
 
 const app = new Hono<AppEnv>();
@@ -41,16 +42,36 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
     );
   }
 
+  // The SDK dispatches a batch concurrently and keys responses by RPC ID.
+  // Refuse ambiguous batches before any call (especially a write) can run.
+  let parsedBody: unknown;
+  if (c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json") {
+    try {
+      parsedBody = await c.req.json();
+    } catch {
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }, 400);
+    }
+    if (Array.isArray(parsedBody)) {
+      const requests = parsedBody.filter(m => typeof m?.method === "string" && m.id != null);
+      const ids = new Set(requests.map(m => m.id));
+      const ambiguous = ids.size !== requests.length ||
+        parsedBody.some(m => m?.method === "notifications/cancelled" && ids.has(m.params?.requestId));
+      if (ambiguous) {
+        return c.json({
+          jsonrpc: "2.0", id: null,
+          error: { code: -32600, message: "Batch request IDs must be unique and cannot be cancelled in the same batch." },
+        }, 400);
+      }
+    }
+  }
+
   const config = c.get("config");
   const auth = c.get("auth");
   const requestId = c.get("requestId");
 
   const delegation = new DelegationContext(config, auth.claims, auth.grant, auth.token);
-  const server = buildMcpServer(delegation, {
-    requestId,
-    userId: auth.grant.user_id,
-    grantId: auth.grant.grant_id,
-  });
+  const calls = new Map<string | number, Invocation>();
+  const server = buildMcpServer(delegation, calls);
 
   try {
     const transport = new StreamableHTTPServerTransport({
@@ -58,13 +79,12 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
       enableJsonResponse: true,
     });
     await server.connect(transport);
-    const response = await transport.handleRequest(c.req.raw);
+    observeCalls(transport, calls, c.env, requestId, auth.grant, c.req.header("traceparent"));
+    const response = await transport.handleRequest(c.req.raw, { parsedBody });
 
     logEvent("info", "mcp_request", {
       requestId,
-      userId: auth.grant.user_id,
-      grantId: auth.grant.grant_id,
-      outcome: "ok",
+      outcome: response.ok ? "ok" : "rejected",
     });
 
     // Release per-request SDK state after the response is produced
@@ -84,11 +104,13 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
     }
 
     return response;
-  } catch (error) {
+  } catch {
+    for (const call of calls.values()) {
+      call.failed("transport");
+      await call.finish();
+    }
     logEvent("error", "mcp_request", {
       requestId,
-      userId: auth.grant.user_id,
-      grantId: auth.grant.grant_id,
       outcome: "transport_error",
     });
     return c.json(

@@ -5,12 +5,16 @@ export type LogFields = Record<string, LogFieldValue>;
 
 /**
  * Emit a structured JSON log line. Only correlated, non-sensitive fields may be
- * passed: request id, user id, grant id, organization id, route, outcome.
+ * passed. No raw user, grant, organization or client identifiers.
  * Never log tokens, codes, client secrets, or authorization headers.
  */
 export function logEvent(level: LogLevel, event: string, fields: LogFields = {}): void {
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields });
-  if (level === "error") console.error(line);
-  else if (level === "warn") console.warn(line);
-  else console.log(line);
+  try {
+    const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields });
+    if (level === "error") console.error(line);
+    else if (level === "warn") console.warn(line);
+    else console.log(line);
+  } catch {
+    // Operational logging must never affect an authenticated request.
+  }
 }

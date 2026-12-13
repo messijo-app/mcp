@@ -10,11 +10,11 @@ import type { Env } from "../src/env";
 export const FIXTURE = fixtureJson;
 export const FIXTURE_PAYLOAD = fixtureJson.payload;
 export const EXPECTED_FIXTURE_SHA256 =
-  "ed4ca73176ccf84e22c0a8c664b60145b9a867c87fbb283eaeddd00801796f27";
+  "3c908bd16b6d54b6b9c924b5a187840fb56c37baeb8d155cf61ad07156bef80c";
 export const EXPECTED_API_REVISION =
-  "sha256:4dca13e61ead99cff6ab6f069a4a9d6c7a6ea38b689e9ce8a96bc2f1c0ade8d1";
+  "sha256:52f4e5cc6b4a88bece66b08fa24afe5cb3b8cc4222175f30d9230bbf2b8f6db8";
 export const EXPECTED_FIXTURE_FILE_SHA256 =
-  "9cab52835a116b311992b97adfdd4bcb8a9ead88f426f65ad2edf15c5ac3b354";
+  "1798f23dc42fbee486f7cab21ccf836e5f89f6a6e69eef896adcc34f3542d8b8";
 
 export const KEYS = {
   key1Public: key1Public as Record<string, unknown> & { kid: string },
@@ -35,6 +35,7 @@ export const RETIRING_SECRET = "test-retiring-secret";
 export const GRANT_CONTEXT_KEY = "https://messijo.com/oauth/grant-context/v1";
 
 export const TEST_ENV: Env = {
+  WORKFLOW_HMAC_KEY: "synthetic-workflow-test-key-for-local-use",
   AUTH_BASE_URL: AUTH_BASE,
   REST_API_BASE_URL: REST_BASE,
   MCP_RESOURCE_URL: MCP_RESOURCE,

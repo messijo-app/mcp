@@ -17,10 +17,10 @@ deployment, and tool design live in the workers repository.
 Everything in this document is frozen by the producer revision. Do not derive
 behavior from API source code; use these artifacts:
 
-- Producer revision: `sha256:4dca13e61ead99cff6ab6f069a4a9d6c7a6ea38b689e9ce8a96bc2f1c0ade8d1`
+- Producer revision: `sha256:52f4e5cc6b4a88bece66b08fa24afe5cb3b8cc4222175f30d9230bbf2b8f6db8`
 - Machine-readable fixture: `test/fixtures/oauth/mcp-producer-contract-v1.json`
   (fixture version 1, `fixture_sha256` embedded in the file)
-- Released REST OpenAPI: `priv/static/openapi.json`, contract version `0.3.0`
+- Released REST OpenAPI: `priv/static/openapi.json`, contract version `0.8.1`
 - Route-policy evidence: the `route_policy` array in the fixture (full
   controller/action inventory with minimum scope and rationale)
 
@@ -106,9 +106,8 @@ as the authoritative complement:
 
 A pragmatic pattern: introspect once per MCP session (or per tool call that
 performs mutations), cache the result for a short bounded window (seconds, not
-minutes), and always re-introspect on any REST 401/403 from the backend token
-path. Do not cache an active introspection longer than the MCP token's own
-remaining lifetime.
+minutes), and invalidate the cached result on any REST 401/403. The active
+result expires no later than the MCP token itself.
 
 ## Backend credential exchange
 
@@ -181,12 +180,15 @@ dedupe (concurrent tool calls in one session share a single exchange promise).
 That is nearly as simple as no caching, covers most of the batching benefit,
 and has no expiry bookkeeping. Add a timed cache only if profiling shows the
 extra hop matters. Whatever you choose, on any REST 401/403, drop all cached
-credentials and re-introspect/re-exchange once before surfacing an error.
+credentials. A read may retry once with a fresh exchange. Surface the original
+failure of a dispatched mutation immediately, including 401/403. No supported
+operation guarantees that an error was generated before execution. Never
+follow redirects or replay a write after a timeout or interrupted response.
 
 ## Calling the REST API
 
 - Base URL: `https://api.messijo.com` (staging equivalent per environment).
-- Contract: `priv/static/openapi.json` v0.3.0. No MCP-specific endpoints exist.
+- Contract: `priv/static/openapi.json` v0.8.1. No MCP-specific endpoints exist.
 - Scope hierarchy: `messijo:read < messijo:write < messijo:admin`.
 - `GET /api/orgs` returns only organizations selected by the active grant;
   `GET /api/orgs/{id}` returns 404 for unselected or inaccessible
@@ -249,8 +251,9 @@ Worker-side Doppler/environment secrets:
 - Authorization-server base URL, MCP resource URL, and API base URL per
   environment.
 
-Never log tokens, codes, client secrets, or authorization headers. Emit
-correlated telemetry (request id, user id, grant id, org id, route, outcome).
+Never log tokens, codes, client secrets, or authorization headers. Use the
+[workflow allowlist](workflow-analysis.md) and daily keyed pseudonyms. Keep
+raw user, grant, client and organization IDs out of usage logs.
 
 ## Rollout and kill-switch behavior
 

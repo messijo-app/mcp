@@ -7,14 +7,14 @@ behavior; it does not assign Worker implementation work or import API source.
 ## Pinned producer contracts
 
 - API producer revision:
-  `sha256:4dca13e61ead99cff6ab6f069a4a9d6c7a6ea38b689e9ce8a96bc2f1c0ade8d1`
+  `sha256:52f4e5cc6b4a88bece66b08fa24afe5cb3b8cc4222175f30d9230bbf2b8f6db8`
 - OAuth fixture version: `1`
-- Public REST contract version: `0.3.0`
+- Public REST contract version: `0.8.1`
 - Machine-readable fixture:
   [`test/fixtures/oauth/mcp-producer-contract-v1.json`](../test/fixtures/oauth/mcp-producer-contract-v1.json)
-- Released REST artifact: [`priv/static/openapi.json`](../priv/static/openapi.json)
+- Released REST artifact: `priv/static/openapi.json` in the API release
 - Route-policy source evidence:
-  [`lib/messijo/oauth/rest_route_policy.ex`](../lib/messijo/oauth/rest_route_policy.ex)
+  `lib/messijo/oauth/rest_route_policy.ex` in the API release
 - Producer verification:
   `MIX_ENV=test mix test test/messijo/oauth/producer_contract_test.exs test/messijo/oauth/worker_delegation_test.exs test/messijo/oauth/rest_route_policy_test.exs test/messijo_web/worker_delegation_routes_test.exs`
 
@@ -35,8 +35,8 @@ the REST delegation audience. Exchange may narrow scopes and never extends the
 subject token's remaining lifetime.
 
 The Worker secret generation, 15-minute rotation overlap, absolute
-`VALID_UNTIL`, and emergency procedure are documented in the repository
-[README](../README.md#mcp-worker-client-secret-operations).
+`VALID_UNTIL`, and emergency procedure are documented in the
+API README under MCP Worker client secret operations.
 
 ## Selected organizations and live authorization
 
@@ -78,6 +78,14 @@ and its callers must not automatically retry a mutation unless that particular
 REST operation documents safe retry behavior. Existing pagination and cursors,
 where present, remain authoritative.
 
+## Correlating Beta calls
+
+The Worker marks delegated requests with `x-messijo-mcp: 1` for redaction.
+It passes a request ID and W3C `traceparent` on token exchange and REST calls.
+The API uses the Worker span as the parent of sampled Sentry transactions.
+The [workflow report](workflow-analysis.md) joins those transactions to
+Worker usage records. Keep private OAuth audit records out of the report.
+
 ## Compatibility evidence and rollout
 
 MCP compatibility evidence is the exact producer revision emitted by a
@@ -99,23 +107,9 @@ This intentionally breaks the testing cohort. Because the flag does not destroy
 durable grants or refresh families, credentials that must not resume are
 explicitly revoked before a later re-enable.
 
-## Producer verification record
+## Verification
 
-The API producer verified this revision on 2026-08-24 with:
-
-```bash
-MIX_ENV=test mix compile --force --warnings-as-errors
-MIX_ENV=test mix ecto.migrate
-MIX_ENV=test mix test
-MIX_ENV=test mix test test/messijo/oauth/producer_contract_test.exs test/messijo/oauth/rollout_test.exs test/messijo/oauth/rest_route_policy_test.exs test/messijo/oauth/telemetry_test.exs test/messijo_web/worker_delegation_routes_test.exs
-MIX_ENV=test mix api.contract.generate
-./scripts/api-contract-validate.sh priv/static/openapi.json
-mix format --check-formatted
-git diff --check
-```
-
-Results: clean warnings-as-errors compilation; migrations already current; 232
-full-suite tests passed; 24 change-specific tests passed; REST contract `0.3.0`
-regenerated and validated; formatting and whitespace checks passed. Existing
-Webhook OpenAPI warnings and Firehose/Quantum SQL-sandbox task noise were
-present, but did not produce an ExUnit failure.
+Follow the [release checks](../README.md#pinned-contracts) in the Worker
+repository. Keep local verification separate from rollout attestations.
+The [Beta release checklist](beta-release.md) lists the artifact digests and
+deployment checks.
