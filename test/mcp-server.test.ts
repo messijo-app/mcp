@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { keywordCreate as createKeyword, keywordUpdate as updateKeyword } from "./action-examples";
 import { app } from "./app";
 import {
   initializeRequest,
@@ -97,14 +98,14 @@ describe("tool calls", () => {
     doubles().rest = (request) => {
       expect(request.method).toBe("GET");
       expect(request.path).toBe("/api/users/current");
-      return { status: 200, body: { id: "user-1", email: "user@example.com" } };
+      return { status: 200, body: { id: "user-1", email: "user@example.com", name: "Test", isAdmin: false } };
     };
     const token = await signMcpToken();
     const response = await postMcp(app, token, toolCallRequest("me", { action: "me" }));
     const body = await rpcBody(response);
     const result = toolResult(body);
     expect(result?.status).toBe(200);
-    expect(result?.body).toEqual({ id: "user-1", email: "user@example.com" });
+    expect(result?.body).toEqual({ id: "user-1", email: "user@example.com", name: "Test", isAdmin: false });
     expect(result?.isError).toBe(false);
   });
 
@@ -113,14 +114,14 @@ describe("tool calls", () => {
       expect(request.path).toBe("/api/orgs");
       return {
         status: 200,
-        body: { organizations: [{ id: "org-1", name: "Acme" }, { id: "org-2", name: "Globex" }] },
+        body: { orgs: [{ id: "org-1", name: "Acme" }, { id: "org-2", name: "Globex" }] },
       };
     };
     const token = await signMcpToken();
     const response = await postMcp(app, token, toolCallRequest("organizations", { action: "list" }));
     const result = toolResult(await rpcBody(response));
     expect(result?.status).toBe(200);
-    expect((result?.body as { organizations: { name: string }[] }).organizations[0]!.name).toBe("Acme");
+    expect((result?.body as { orgs: { name: string }[] }).orgs[0]!.name).toBe("Acme");
   });
 
   it("requires organization_id before making any REST call", async () => {
@@ -222,44 +223,116 @@ describe("tool calls", () => {
     expect(doubles().counts.exchange).toBe(0);
   });
 
-  it("passes extra params as query strings on reads", async () => {
-    doubles().rest = (request) => {
-      expect(request.path).toBe("/api/orgs/org-1/keywords?limit=10&status=active");
-      return { status: 200, body: { keywords: [] } };
-    };
+  it("encodes the documented scalar filters on event reads", async () => {
     const token = await signMcpToken();
     const response = await postMcp(
       app,
       token,
-      toolCallRequest("keywords", {
+      toolCallRequest("keyword_events", {
         action: "list",
         organization_id: "org-1",
-        params: { limit: 10, status: "active" },
+        keyword_id: "kw-1",
+        params: { page: "2", per_page: 10, status: "unread", platform: "all" },
       }),
     );
     const result = toolResult(await rpcBody(response));
     expect(result?.status).toBe(200);
+    const url = new URL(doubles().seen.rest[0]!.path, "https://example.com");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      page: "2", per_page: "10", status: "unread", platform: "all",
+    });
   });
 
-  it("passes extra params as a JSON body on mutations", async () => {
-    doubles().rest = (request) => {
-      expect(request.method).toBe("POST");
-      expect(request.path).toBe("/api/orgs/org-1/keywords");
-      expect(JSON.parse(String(request.body))).toEqual({ term: "messijo" });
-      return { status: 201, body: { id: "kw-1" } };
-    };
-    const token = await signMcpToken();
-    const response = await postMcp(
-      app,
-      token,
-      toolCallRequest("keywords", {
-        action: "create",
-        organization_id: "org-1",
-        params: { term: "messijo" },
-      }),
-    );
+  it.each([
+    ["create", createKeyword, 201],
+    ["update", updateKeyword, 200],
+    // Keep the structured pair in sync with WorkerDelegationRoutesTest on the API.
+    ["create", {
+      ...createKeyword, value: "synthetic", platforms: ["lobsters"],
+      parts: [{ value: "test", is_whole_word: true, qualifier: "not" }],
+      ignored_users: [{ name: "example", platform: "lobsters" }],
+    }, 201],
+    ["update", {
+      is_whole_word: false, parts: [{ is_whole_word: false }], platforms: ["bluesky"],
+      ignored_users: [{ name: "changed", platform: "bluesky" }],
+    }, 200],
+    ["create", { ...createKeyword, value: "🌱".repeat(32) }, 201],
+    ["create", { ...createKeyword, type: "simple", parts: [], platforms: [] }, 201],
+    ["update", { is_whole_word: true, parts: [], ignored_users: [], platforms: [] }, 200],
+  ] as const)("passes typed keyword %s params through unchanged", async (action, params, status) => {
+    const body = { id: "kw-1", ...params, read_events: 1, unread_events: 2 };
+    doubles().rest = () => ({ status, body });
+    const response = await postMcp(app, await signMcpToken(), toolCallRequest("keywords", {
+      action, organization_id: "org-1", ...(action === "update" && { id: "kw-1" }), params,
+    }));
+    expect(toolResult(await rpcBody(response))).toEqual({ isError: false, status, body });
+    expect(doubles().seen.rest).toHaveLength(1);
+    expect(JSON.parse(String(doubles().seen.rest[0]!.body))).toEqual(params);
+  });
+
+  it.each([
+    ["keywords", "create", { term: "x" }, "value"],
+    ["keywords", "create", { ...createKeyword, value: "🌱".repeat(33) }, "value"],
+    ["keywords", "create", { ...createKeyword, parts: [{}] }, "parts"],
+    ["keywords", "create", { ...createKeyword, parts: Array(5).fill(createKeyword.parts[0]) }, "parts"],
+    ["keywords", "create", { ...createKeyword, ignored_users: ["x"] }, "ignored_users"],
+    ["keywords", "create", { ...createKeyword, platforms: ["all"] }, "platforms"],
+    ["keywords", "create", { ...createKeyword, ignored_users: null }, "ignored_users"],
+    ["keywords", "update", { ...updateKeyword, platforms: "bluesky" }, "platforms"],
+    ["keywords", "update", { ...updateKeyword, parts: [{ value: "bar" }] }, "parts"],
+    ["keywords", "update", { ...updateKeyword, ignored_users: [{ name: "", platform: "x" }] }, "ignored_users"],
+    ["keywords", "update", { ...updateKeyword, value: "new" }, "value"],
+    ["keywords", "delete", { force: true }, "force"],
+    ["keyword_events", "list", { status: { nested: "read" } }, "status"],
+    ["keyword_events", "full_events", { per_page: [12] }, "per_page"],
+    ["keyword_events", "list", { page: 10001 }, "page"],
+    ["keyword_events", "mark_all_read", { include_lenses: "false" }, "include_lenses"],
+    ["keyword_events", "update_status", { status: "all" }, "status"],
+    ["lenses", "create", { enabled: false, name: "valid" }, "prompt"],
+    ["lenses", "update", { enabled: 1, name: "valid", prompt: "prompt" }, "enabled"],
+    ["lens_results", "list", { status: ["unread"] }, "status"],
+  ] as const)("rejects invalid %s.%s params %j before exchange", async (tool, action, params, field) => {
+    const response = await postMcp(app, await signMcpToken(), toolCallRequest(tool, {
+      action, organization_id: "org-1", keyword_id: "kw-1", lens_id: "lens-1", id: "id", params,
+    }));
     const result = toolResult(await rpcBody(response));
-    expect(result?.status).toBe(201);
+    expect(result).toMatchObject({ isError: true, status: 400 });
+    expect(JSON.stringify(result?.body)).toContain(field);
+    expect(doubles().counts.exchange).toBe(0);
+    expect(doubles().counts.rest).toBe(0);
+  });
+
+  it.each([
+    ["keywords", "lenses"],
+    ["keyword_events", "full"],
+    ["keyword_events", "totals"],
+    ["lens_results", "totals"],
+    ["lens_results", "pending"],
+  ] as const)("rejects %s.get when id selects the %s route", async (tool, id) => {
+    const response = await postMcp(app, await signMcpToken(), toolCallRequest(tool, {
+      action: "get", organization_id: "org-1", keyword_id: "kw-1", lens_id: "lens-1", id,
+    }));
+    expect(toolResult(await rpcBody(response))).toMatchObject({ isError: true, status: 400 });
+    expect(doubles().counts.exchange).toBe(0);
+    expect(doubles().counts.rest).toBe(0);
+  });
+
+  it.each(["keyword_events", "lens_results"])("rejects an item id on %s.mark_all_read", async tool => {
+    const response = await postMcp(app, await signMcpToken(), toolCallRequest(tool, {
+      action: "mark_all_read", organization_id: "org-1", keyword_id: "kw-1", lens_id: "lens-1",
+      id: "item-1", params: tool === "keyword_events" ? { include_lenses: false } : {},
+    }));
+    expect(toolResult(await rpcBody(response))).toMatchObject({ isError: true, status: 400 });
+    expect(doubles().counts.exchange).toBe(0);
+    expect(doubles().counts.rest).toBe(0);
+  });
+
+  it("rejects a dot segment before URL normalization can change the route", async () => {
+    const response = await postMcp(app, await signMcpToken(), toolCallRequest("keywords", {
+      action: "delete", organization_id: "org-1", id: "..",
+    }));
+    expect(toolResult(await rpcBody(response))).toMatchObject({ isError: true, status: 400 });
+    expect(doubles().counts.exchange).toBe(0);
   });
 
   it("surfaces a mutating tool description as non-idempotent", async () => {
@@ -282,7 +355,7 @@ describe("faithful backend error surfacing", () => {
     const response = await postMcp(
       app,
       token,
-      toolCallRequest("keywords", { action: "create", organization_id: "org-1", params: { term: "x" } }),
+      toolCallRequest("keywords", { action: "create", organization_id: "org-1", params: createKeyword }),
     );
     const result = toolResult(await rpcBody(response));
     expect(result?.status).toBe(402);
@@ -308,13 +381,13 @@ describe("faithful backend error surfacing", () => {
     let restCalls = 0;
     doubles().rest = () => {
       restCalls += 1;
-      return { status: 422, body: { errors: { term: ["is invalid"] } } };
+      return { status: 422, body: { errors: { parts: ["is invalid"] } } };
     };
     const token = await signMcpToken();
     const response = await postMcp(
       app,
       token,
-      toolCallRequest("keywords", { action: "update", organization_id: "org-1", id: "kw-1", params: { term: "" } }),
+      toolCallRequest("keywords", { action: "update", organization_id: "org-1", id: "kw-1", params: updateKeyword }),
     );
     const result = toolResult(await rpcBody(response));
     expect(result?.status).toBe(422);

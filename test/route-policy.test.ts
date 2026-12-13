@@ -15,8 +15,6 @@ function findPolicy(controller: string, action: string): PolicyEntry | undefined
   return policy.find((entry) => entry.controller === controller && entry.action === action);
 }
 
-const SCOPE_RANK: Record<string, number> = { "messijo:read": 1, "messijo:write": 2, "messijo:admin": 3 };
-
 beforeEach(() => {
   // Sanity: the route-policy assertions only mean something against the
   // pinned fixture.
@@ -24,16 +22,14 @@ beforeEach(() => {
 });
 
 describe("route-table conformance against the fixture's route_policy", () => {
-  it("every delegated route maps to an allowed fixture entry with sufficient scope", () => {
-    expect(ROUTE_TABLE.length).toBeGreaterThan(20);
+  it("every delegated route maps to an allowed fixture entry with the exact minimum scope", () => {
+    expect(ROUTE_TABLE).toHaveLength(28);
     for (const entry of ROUTE_TABLE) {
       const policyEntry = findPolicy(entry.controller, entry.policyAction);
       expect(policyEntry, `${entry.controller}#${entry.policyAction} (${entry.tool}.${entry.action})`).toBeDefined();
       expect(policyEntry!.decision, `${entry.tool}.${entry.action} must be allowed`).toBe("allowed");
-      expect(
-        SCOPE_RANK[entry.minScope]! >= SCOPE_RANK[policyEntry!.minimum_scope!]!,
-        `${entry.tool}.${entry.action} needs at least ${policyEntry!.minimum_scope}`,
-      ).toBe(true);
+      expect(entry.minScope, `${entry.tool}.${entry.action}`).toBe(policyEntry!.minimum_scope);
+      expect(entry.isMutation).toBe(entry.method !== "GET");
     }
   });
 

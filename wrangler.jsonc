@@ -6,7 +6,14 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "routes": [{ "pattern": "mcp.messijo.com", "custom_domain": true }],
+  "version_metadata": { "binding": "VERSION" },
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
   "vars": {
+    "ENVIRONMENT": "production",
     "AUTH_BASE_URL": "https://auth.messijo.com",
     "REST_API_BASE_URL": "https://api.messijo.com",
     "MCP_RESOURCE_URL": "https://mcp.messijo.com/mcp",

@@ -1,3 +1,4 @@
+import type { Invocation } from "../workflow";
 import { WORKER_CLIENT_ID, type Config } from "../env";
 
 /** Authorization-server error classification shared by introspection and exchange. */
@@ -25,6 +26,7 @@ function basicAuthHeader(secret: string): string {
 
 export interface AuthServerRequestInit {
   path: string;
+  invocation?: Invocation;
   form: Record<string, string>;
 }
 
@@ -38,10 +40,11 @@ export async function authServerPost(
   config: Config,
   request: AuthServerRequestInit,
 ): Promise<Response> {
-  let response = await postForm(config, request.path, request.form, basicAuthHeader(config.clientSecret));
+  let response = await postForm(config, request, basicAuthHeader(config.clientSecret));
   if (response.status === 401 && isRotationWindowOpen(config)) {
     await response.body?.cancel();
-    response = await postForm(config, request.path, request.form, basicAuthHeader(config.retiringSecret!));
+    request.invocation?.retry();
+    response = await postForm(config, request, basicAuthHeader(config.retiringSecret!));
   }
   if (response.status === 401) {
     await response.body?.cancel();
@@ -64,8 +67,7 @@ function isRotationWindowOpen(config: Config): boolean {
 
 async function postForm(
   config: Config,
-  path: string,
-  form: Record<string, string>,
+  { path, form, invocation }: AuthServerRequestInit,
   authorization: string,
 ): Promise<Response> {
   const body = new URLSearchParams(form).toString();
@@ -73,7 +75,11 @@ async function postForm(
   try {
     response = await fetch(`${config.authBaseUrl}${path}`, {
       method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
       headers: {
+        "x-messijo-mcp": "1",
+        ...invocation?.headers,
         authorization,
         "content-type": "application/x-www-form-urlencoded",
         accept: "application/json",

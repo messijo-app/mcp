@@ -32,13 +32,14 @@ describe("structured logging discipline", () => {
 
     expect(logs.length).toBeGreaterThan(0);
     const parsed = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
-    const toolCall = parsed.find((entry) => entry.event === "tool_call" && entry.outcome === "ok");
-    expect(toolCall).toBeDefined();
-    // user/grant ids come from the introspected grant context (the doubles).
-    expect(toolCall!.userId).toBe("user-1");
-    expect(toolCall!.grantId).toBe("grant-1");
-    expect(toolCall!.route).toBe("GET /api/users/current");
-    expect(toolCall!.outcome).toBe("ok");
+    const calls = parsed.filter(entry => entry.event === "mcp.usage");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      tool: "me", action: "me", outcome: "ok", retries: 0, org_key: null,
+      grant_key: expect.stringMatching(/^[a-f0-9]{32}$/),
+      client_key: expect.stringMatching(/^[a-f0-9]{32}$/),
+    });
+    expect(logs.join("")).not.toMatch(/user-1|grant-1|org-1|claude|synthetic-workflow-test/);
   });
 
   it("never logs token or secret material on error paths", async () => {

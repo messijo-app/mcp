@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { DelegationContext } from "../delegation/exchange";
 import { ExchangeError } from "../delegation/exchange";
 import { restCall, RestTransportError } from "../delegation/rest";
-import { logEvent } from "../log";
+import type { Invocation } from "../workflow";
+import { validateParams } from "./params";
 import { findRoute, requiresOrganizationId, routesForTool, ROUTE_TABLE, type RouteEntry } from "./route-table";
 
 interface ToolInput {
@@ -27,6 +28,8 @@ const TOOL_HEADERS: Record<string, string> = {
   me: "Account information for the grant user.",
   organizations:
     "Organizations selected by the active grant. Start with action `list` to resolve live organization names and organization_id values.",
+  keywords:
+    "Keywords for one organization. For create and update, params must include is_whole_word (boolean), parts (array of {value, is_whole_word, qualifier?: and|not}), ignored_users (array of {name, platform}) and platforms (array of bluesky, lobsters, hackernews or lemmy.world). Empty arrays are valid.",
   keyword_events:
     "Keyword events for one keyword. Pass `organization_id` (from the organizations tool's list action), `keyword_id` (from the keywords tool's list action), and an `action`.",
   lenses:
@@ -59,18 +62,16 @@ function inputShape(entries: RouteEntry[]): z.ZodRawShape {
       .optional()
       .describe(PATH_PARAM_DESCRIPTIONS[param] ?? `Path parameter ${param}.`);
   }
-  shape.params = z
-      .record(z.unknown())
-      .optional()
-      .describe(
-        "Additional parameters: query parameters for read actions, JSON body fields for mutations.",
-      );
+  shape.params = z.record(z.unknown()).optional().describe(
+    "Use only the fields documented for the action. Pass scalar filters for reads and typed JSON fields for writes.",
+  );
   return shape;
 }
 
 function readPathParam(input: ToolInput, param: string): string | undefined {
   const value = (input as Record<string, unknown>)[param];
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  // URL normalizes "." and ".." even when escaped, potentially changing the target.
+  return typeof value === "string" && value.trim() && value !== "." && value !== ".." ? value : undefined;
 }
 
 function buildPath(entry: RouteEntry, input: ToolInput): string {
@@ -83,7 +84,7 @@ function buildPath(entry: RouteEntry, input: ToolInput): string {
 
 export function buildMcpServer(
   delegation: DelegationContext,
-  baseLogFields: Record<string, string> = {},
+  calls: ReadonlyMap<string | number, Invocation>,
 ): McpServer {
   const server = new McpServer(
     { name: "messijo-mcp-worker", version: "0.1.0" },
@@ -104,7 +105,8 @@ export function buildMcpServer(
         description: toolDescription(tool, entries),
         inputSchema: inputShape(entries),
       },
-      async (rawArgs: ToolInput) => {
+      async (rawArgs: ToolInput, extra) => {
+        const invocation = calls.get(extra.requestId);
         const input = rawArgs ?? {};
         const action = input.action;
         if (typeof action !== "string") {
@@ -123,65 +125,45 @@ export function buildMcpServer(
         }
 
         for (const param of entry.pathParams) {
-          if (readPathParam(input, param) === undefined) {
-            return toolError(400, { error: `Missing required parameter: ${param}` });
+          const value = readPathParam(input, param);
+          if (value === undefined || (param === "id" && entry.reservedIds?.includes(value))) {
+            return toolError(400, { error: `Missing or invalid path parameter: ${param}` });
           }
         }
 
-        const path = buildPath(entry, input);
-        const params = input.params ?? {};
-        const query: Record<string, string> = {};
-        const body: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(params)) {
-          if (value === undefined || value === null) continue;
-          // Only scalars are accepted: stringifying nested objects would
-          // produce garbage like "filter=[object Object]" upstream. Reject
-          // at the tool level so the client can self-correct.
-          if (typeof value === "object") {
-            return toolError(400, {
-              error: `Parameter '${key}' must be a scalar value (string, number, or boolean).`,
-            });
-          }
-          if (entry.method === "GET" || entry.method === "DELETE") {
-            query[key] = String(value);
-          } else {
-            body[key] = value;
-          }
+        const parsed = validateParams(entry, input.params ?? {});
+        if (!parsed.success) {
+          const details = parsed.error.issues.map(issue =>
+            ["params", ...issue.path].join(".") + ": " + issue.message,
+          );
+          return toolError(400, { error: details.join("; ") });
         }
-
-        logEvent("info", "tool_call", {
-          ...baseLogFields,
-          tool,
-          action,
-          route: `${entry.method} ${entry.pathTemplate}`,
-          organizationId: input.organization_id ?? null,
-          outcome: "started",
-        });
+        if (action === "mark_all_read" && input.id !== undefined) {
+          return toolError(400, { error: "mark_all_read affects the entire collection and cannot take an item id." });
+        }
+        const fields = Object.entries(parsed.data);
+        const query = entry.method === "GET" && fields.length
+          ? Object.fromEntries(fields.map(([key, value]) => [key, String(value)]))
+          : undefined;
+        const body = entry.isMutation && fields.length ? parsed.data : undefined;
 
         try {
           const result = await restCall(delegation, {
+            invocation,
             method: entry.method,
-            path,
-            query: Object.keys(query).length > 0 ? query : undefined,
-            body: Object.keys(body).length > 0 ? body : undefined,
+            path: buildPath(entry, input),
+            query,
+            body,
             isMutation: entry.isMutation,
           });
 
-          logEvent("info", "tool_call", {
-            ...baseLogFields,
-            tool,
-            action,
-            route: `${entry.method} ${entry.pathTemplate}`,
-            organizationId: input.organization_id ?? null,
-            outcome: result.status < 400 ? "ok" : `rest_${result.status}`,
-          });
-
+          invocation?.restResult(result.status, input.organization_id);
           return {
             content: [
               { type: "text" as const, text: JSON.stringify({ status: result.status, body: result.body }, null, 2) },
             ],
             structuredContent: { status: result.status, body: result.body },
-            isError: result.status >= 400,
+            isError: result.status < 200 || result.status >= 300,
           };
         } catch (error) {
           const failure =
@@ -190,14 +172,7 @@ export function buildMcpServer(
               : error instanceof RestTransportError
                 ? "rest_transport"
                 : "internal";
-          logEvent("error", "tool_call", {
-            ...baseLogFields,
-            tool,
-            action,
-            route: `${entry.method} ${entry.pathTemplate}`,
-            organizationId: input.organization_id ?? null,
-            outcome: failure,
-          });
+          invocation?.failed(error instanceof ExchangeError ? "exchange" : error instanceof RestTransportError ? "transport" : "internal");
           const message =
             error instanceof ExchangeError && error.failure === "concealed"
               ? "Authorization system is currently unavailable (OAuth routes concealed). Try again later."

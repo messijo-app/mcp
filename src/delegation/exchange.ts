@@ -1,3 +1,4 @@
+import type { Invocation } from "../workflow";
 import type { Config } from "../env";
 import { authServerPost, AuthServerError } from "../auth/client";
 import { invalidateIntrospection, type GrantContext } from "../auth/introspection";
@@ -70,9 +71,9 @@ export class DelegationContext {
    * `scope` parameter is sent, so granted scopes are preserved. In-flight
    * calls are deduped onto a single exchange request.
    */
-  getBackendToken(): Promise<string> {
+  getBackendToken(invocation?: Invocation): Promise<string> {
     if (this.exchangePromise === null) {
-      this.exchangePromise = this.exchange().catch((error: unknown) => {
+      this.exchangePromise = this.exchange(invocation).catch((error: unknown) => {
         this.exchangePromise = null;
         throw error;
       });
@@ -86,11 +87,12 @@ export class DelegationContext {
     invalidateIntrospection(this.claims.jti);
   }
 
-  private async exchange(): Promise<string> {
+  private async exchange(invocation?: Invocation): Promise<string> {
     let response: Response;
     try {
       response = await authServerPost(this.config, {
         path: "/oauth/token",
+        invocation,
         form: {
           grant_type: TOKEN_EXCHANGE_GRANT,
           subject_token: this.mcpToken,
