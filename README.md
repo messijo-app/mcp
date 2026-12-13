@@ -120,10 +120,10 @@ access is required. The suite covers:
 
 Each deployment target has its own Wrangler configuration.
 
-| Target | Config | Domain |
-| --- | --- | --- |
-| Production | `wrangler.jsonc` | `mcp.messijo.com` |
-| Staging | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
+| Target | Worker | Config | Domain |
+| --- | --- | --- | --- |
+| Production | `mcp-prod` | `wrangler.jsonc` | `mcp.messijo.com` |
+| Staging | `mcp-staging` | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
 
 Use `pnpm run deploy` for production only after the [release checks](docs/beta-release.md).
 Deploy the staging MCP Worker with a verified staging profile.
@@ -169,8 +169,8 @@ It uses no account credentials, follows no redirects and exits nonzero if any
 check fails. A 401 passes only where the request should be rejected.
 Once all checks pass, follow the signed-in walkthrough in the
 [release checklist](docs/beta-release.md).
-Staging sets `WORKFLOW_DISABLED=true`. Before deploying production, verify
-access and retention or disable collection there as well. See the
+Both targets set `WORKFLOW_DISABLED=true`. Production also keeps Workers Logs
+off. Review access and retention before enabling collection. See the
 [collection controls](docs/workflow-analysis.md#collection-and-access).
 
 ## Secrets and configuration

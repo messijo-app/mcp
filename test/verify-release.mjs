@@ -11,11 +11,22 @@ import { restDigest } from "../scripts/release-inputs.mjs";
 
 const api = process.argv[2];
 assert(api, "Usage: node test/verify-release.mjs /path/to/api");
-for (const [config, domain, environment] of [
-  ["wrangler.staging.jsonc", "staging.messijo.com", "staging"],
-  ["wrangler.jsonc", "messijo.com", "production"],
+for (const [config, domain, environment, worker] of [
+  ["wrangler.staging.jsonc", "staging.messijo.com", "staging", "mcp-staging"],
+  ["wrangler.jsonc", "messijo.com", "production", "mcp-prod"],
 ]) {
-  const { routes, vars } = readConfig({ config });
+  const { name, routes, vars, workers_dev, preview_urls, version_metadata, observability } = readConfig({ config });
+  assert.equal(name, worker, `${config} must target the Worker serving mcp.${domain}`);
+  assert.equal(workers_dev, false);
+  assert.equal(preview_urls, false);
+  assert.equal(version_metadata.binding, "VERSION");
+  assert.equal(observability.logs.invocation_logs, false);
+  assert.equal(observability.traces.enabled, false);
+  if (environment === "production") {
+    assert.equal(vars.WORKFLOW_DISABLED, "true");
+    assert.equal(observability.enabled, false);
+    assert.equal(observability.logs.enabled, false);
+  }
   assert.deepEqual(routes, [{ pattern: "mcp." + domain, custom_domain: true }]);
   assert.equal(vars.ENVIRONMENT, environment);
   assert.equal(vars.AUTH_BASE_URL, "https://auth." + domain);
