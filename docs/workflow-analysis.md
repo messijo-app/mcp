@@ -1,50 +1,87 @@
-# Beta workflow analysis
+# MCP usage and privacy
 
-The Worker writes tool usage to [Cloudflare Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/). The companion [API change](https://github.com/messijo-app/api/pull/31) sends sampled API transactions directly to Sentry. Use the Worker records to count calls and the API spans to verify which requests reached the server. Check both destinations in each environment before opening public connections.
+**Both Wrangler targets enable aggregate collection.** The report counts successful actions and adjacent pairs. A count can come from **one account**. Someone familiar with a rare workflow may recognize it. Do not promise anonymity or use these totals to identify anyone.
+
+## What counts
+
+The Worker accepts only known actions with a successful tool response and a 2xx delegated REST result. For scoped actions the organization must also appear in the verified grant. Denials, invalid inputs, failed exchanges, retries and rejected operations add no separate observations. A read that succeeds after retry counts once.
+
+The Worker sends four values to one private `UsageCollector` Durable Object named `weekly-v1` per environment. No public route exposes the collector.
+
+| Value | Purpose |
+| --- | --- |
+| `action` | A fixed label such as `keywords.list` from the routing table |
+| `window` | UTC start of the five-minute window containing completion |
+| `contributor` | Window-specific key tag followed by an account token for deduplication across grants |
+| `group` | Separate token for the account, authorization grant, original client and confirmed organization, or a separate group for organization-free calls |
+
+The tokens use domain-separated HMAC-SHA-256 truncated to 128 bits, bound to the environment and window. They are **pseudonymous** while in memory. The signal contains no trace, span, request or RPC IDs, exact timestamps, user-provided labels, URLs, headers, credentials, account details, argument values, prompts or results. Do not log signals or forward them to tracing or error reporting.
+
+Each account can contribute once per action and once per ordered pair of different adjacent actions in a group, across all of its grants in a window. The second action in a pair is the next successful action received in that group. Concurrent requests can arrive out of order. Tasks can cross a boundary or overlap. There is no link across windows, even with a shared client trace.
+
+The collector drops stale signals and admits at most 4,096 groups per window. At the boundary it discards its in-memory grouping tables and adds every positive count to the weekly totals. Repeating an action in the next window adds another contribution. Capacity limits, restarts and failed deliveries can reduce counts. An absent row does not establish zero usage. There is no raw fallback, replay queue or cross-window deduplication.
 
 ## Collection and access
 
-- Limit access to Worker logs and Sentry traces to the on-call service operators and the designated release verifier. Give product reviewers aggregate reports only. Keep records and temporary extracts at most seven days, or the shorter provider limit. Delete local extracts after verification. Review access before each release. Keep private OAuth audits in their separate store.
-- Set a different random 256-bit `WORKFLOW_HMAC_KEY` secret in each Worker environment. Use a secrets manager. Rotate the secret every 30 days and after any suspected exposure. HMAC-SHA-256 includes the environment, UTC start date and field type, truncated to 128 bits. Pseudonyms change daily and at rotation. Cross-boundary workflows split. Without a usable secret only counts are available. Alert on `mcp.partition_unavailable`.
-- Both Wrangler targets set `WORKFLOW_DISABLED=true`, which suppresses workflow events while preserving trace propagation. Only staging enables custom logs. Both disable automatic invocation logs and traces because HTTP records can include URLs.
-- After the access and retention review, provision the environment's workflow key and enable collection in staging first. For production, update the release checks with the reviewed settings, enable custom Workers Logs at full sampling and remove the workflow disable flag. Leave automatic invocation logs and traces off.
-- The API enables sampled MCP spans by default in production builds with `SENTRY_ENVIRONMENT=staging`. Elsewhere it requires `MCP_API_SPANS_ENABLED=true`. Set it to `false` and restart the API to disable export. The Worker and API switches are independent.
-- HTTP and MCP traceparents accept lower-case W3C version 00, nonzero trace and parent IDs and flags 00 or 01. Matching trace IDs prefer MCP context. Conflicts or malformed input create local traces. When collection is on, the Worker records all invocation outcomes, including unsampled calls. Local spans request sampling. An upstream 00 suppresses linked API span export.
-- For a privacy stop, set `WORKFLOW_DISABLED=true`, disable Wrangler observability, set `MCP_API_SPANS_ENABLED=false` and redeploy through the service rollout process. Stop downstream forwarding, restrict access to affected extracts, investigate and follow the incident process. Do not disable OAuth to stop analytics.
+- Deploy each Worker's SQLite class migration and private `USAGE` binding with collection disabled first. A window timer can keep one object active for up to five minutes after the first accepted signal. Review [duration billing](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), storage permissions and recovery settings before activation.
+- Give access only to designated operators. [Cloudflare Data Studio](https://developers.cloudflare.com/workers/authorization/durable-objects/) requires Worker editing privileges. Share only completed weekly reports with product reviewers. Never join analytics to OAuth or diagnostic records. The SQLite table retains the current and preceding Monday-based UTC weeks. An alarm prunes it even when traffic stops. [Cloudflare point-in-time recovery](https://developers.cloudflare.com/durable-objects/best-practices/access-durable-objects-storage/) can restore prior database states for up to 30 days.
+- Use a separate random 256-bit `WORKFLOW_HMAC_KEY` secret in each Worker. Rotate between windows every 30 days and after suspected exposure. During a key change the collector accepts only the first key tag seen in a window to prevent double counting. Keep automatic invocation logging and traces off. [Cloudflare fetch spans](https://developers.cloudflare.com/workers/observability/traces/spans-and-attributes/) can include URL paths and queries.
+- The aggregate build requires `WORKFLOW_DISABLED="false"` and both Worker secrets. Deploy the initial SQLite migration with `--var WORKFLOW_DISABLED:true` first. Verify the live module, migration, binding and key presence before deploying without the override. Test staging first. Missing flags, an unknown environment, an absent binding or an unusable key cause the Worker to skip collection.
+- To pause, redeploy this build with `--var WORKFLOW_DISABLED:true` on the intended target. Verify the live flag. Allow any active window to end. Preserve the class and migration for cleanup. Keep the release assertions and site disclosure in sync with any lasting change. Never enable the previous per-call logger.
+- Keep diagnostics separate. The API controls sampled Sentry transactions via `MCP_API_SPANS_ENABLED`, which defaults on only for production builds labeled `SENTRY_ENVIRONMENT=staging`. Diagnostic trace propagation is independent of aggregate collection. Disable API export separately if needed. Keep private authorization records out of product analysis.
 
-## Allowlist and joins
+### Upgrade existing collectors
 
-Count **only** the JSON payload of `mcp.usage`. This terminal event is the tool span. Each call has a new call ID and span ID. A server-generated request ID can cover several batched calls. Individual retries share their parent. Exchange can be shared by concurrent calls in one request.
+Keep the `weekly-v1` object, SQLite namespace and `usage-v1` class migration. On the first nonempty flush, an existing table with the previous minimum is rebuilt inside a SQLite transaction. Its primary key and stored totals carry over. If the copy fails the original table survives and that batch is dropped. Earlier discarded contributions cannot be recovered. Avoid deploying the old exporter against the new table because it rejects small counts. To pause, use the current build's collection switch.
 
-| Record | Allowed fields in addition to event |
+## Verify staging
+
+Use an isolated environment and a synthetic account. Verify the Worker version, active configuration and absence of automatic invocation logs and traces before testing. Inspect the database through Data Studio. On a fresh installation no table is expected until the first nonempty window closes.
+
+1. Within one UTC window call `organizations.list` once, `keywords.list` once and `keyword_events.list` twice. Use one grant and one selected organization. After the boundary, expect one contribution to each of the three actions and one to the pair `keywords.list` → `keyword_events.list`. Expect no pair between the organization lookup and scoped reads.
+2. In the next window, repeat the same calls. Verify that each of the four counts increases by one. Check that denied, failed or revoked requests add nothing.
+3. Repeat with diagnostic sampling off and on. Verify only weekly rows exist. Check synthetic canaries in operational logs and diagnostic spans separately. Never use customer data or copy secrets.
+4. Run the local Worker suite for window boundaries, overflow, failure isolation, token rotation, SQL schema, expiry and the SDK walkthrough.
+
+## Weekly archive
+
+Each Worker has one [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/). Monday at 00:15 UTC publishes the previous week. Tuesday at 00:15 UTC checks that both files exist and can finish an interrupted upload. This runs independently of tool calls. No LLM, public URL or external analytics service is involved.
+
+| Worker | Private `REPORTS` binding |
 | --- | --- |
-| mcp.usage | version, environment, release, call_id, request_id, trace_id, span_id, parent_span_id, sampled, source, started_at_ms, duration_ms, tool, action, outcome, retries, grant_key, client_key, org_key |
-| mcp.started, mcp.dropped | call_id |
-| mcp.api.span | operation, request_id, trace_id, span_id, parent_span_id, started_at_ms, duration_ms, status, route_policy, organization |
+| `mcp-staging` | `messijo-mcp-reports-staging` |
+| `mcp-prod` | `messijo-mcp-reports-prod` |
 
-Use only the listed fields. Exclude provider envelopes and metadata, URLs, headers, baggage, credentials, identity fields, RPC IDs, arguments, prompts, responses, exception text and OAuth audit records. Preserve only server-known tool/action labels and bounded outcome categories. Trace context is untrusted correlation data. Never grant access from it. Check the restricted originals for synthetic canaries, including automatic spans, errors, provider metadata and Sentry. Stop release on leakage.
+### Set up storage
 
-Join request_id and trace_id with the API parent_span_id equal to the Worker span_id. Inspect both authorization outcomes on scoped REST calls. Exchange and retries may produce multiple spans. Inspect individual attempts separately from counts. An authenticated scoped success must also match an introspected organization before the Worker emits org_key. Failures without that confirmation stay in overall outcome counts.
-
-## Run the report
-
-Use Node 24 on a host approved for operational logs. Select one environment, the candidate versions and a bounded UTC interval.
-
-1. From Workers Logs, extract the allowed fields from `mcp.usage`, `mcp.started` and `mcp.dropped` messages.
-2. Look up sampled trace IDs in the API's Sentry project. Find transactions with operation `mcp.api`. Extract only the `mcp.api.span` object in `contexts.trace.data` from each transaction. The Worker parent ID can appear even when Worker collection is off. A Sentry trace alone cannot reconstruct the tool usage report.
-3. Put those JSON objects in `workflow.ndjson`, one per line without provider wrappers. Run the report from this checkout.
+Use the Messijo account ID as `CLOUDFLARE_ACCOUNT_ID` and supply `CLOUDFLARE_API_TOKEN` from a secure environment for this operator command only. [Workers R2 Storage Write](https://developers.cloudflare.com/r2/api/tokens/) is required for creation and [lifecycle configuration](https://developers.cloudflare.com/r2/buckets/object-lifecycles/). Keep this token out of Worker bindings, source control and chat. The running Worker uses the R2 binding directly.
 
 ```sh
-pnpm test test/workflow-report.test.mjs
-node scripts/workflow-report.mjs < workflow.ndjson
-node scripts/workflow-report.mjs 60000 < workflow.ndjson
-node scripts/workflow-report.mjs 600000 < workflow.ndjson
+node scripts/report-buckets.mjs --create
+node scripts/report-buckets.mjs
 ```
 
-Compare the default 300000 ms window with one and ten minutes. The report deduplicates by call ID, retains genuine repetitions, separates organization-free discovery, and partitions by environment and grant, original client and organization pseudonyms. A valid parent partitions further by shared trace ID. Singleton traces expose clients creating a new trace per call. For local traces, an idle gap from the latest completion at least as long as the window starts another estimated group. Estimates can combine simultaneous conversations. Neither method proves a user goal.
+The first command creates missing buckets and adds a whole-bucket 730-day expiry rule only to newly created buckets. It preserves the default multipart cleanup rule. The second command is read-only. Both commands check that public access is disabled, there are no custom domains and the expiry policy matches. If setup was interrupted, inspect the existing bucket and its contents before applying any missing policy in Cloudflare. Never repurpose an unrelated bucket.
 
-For each source, pair share uses **distinct groups** as the denominator, including singletons. Sequences use start times. A block separated by vertical bars contains overlapping or tied calls with no assumed internal order. The group completion rate covers included calls only. Scoped groups exclude unverified organization failures by design. Use scoped_success_rate and scoped_outcomes across all scoped calls to measure reliability, including failures with no organization key. Grouping coverage includes singletons. Compare the repeatable five-call fixture with two groups and a 0.5 list/totals pair share.
+Deploy staging first. Confirm its binding, `15 0 * * MON,TUE` schedule and discovery checks, then repeat for production. Review account permissions separately. Grant access only to designated reviewers. Keep `r2.dev` and custom domains off. Setting `WORKFLOW_DISABLED=true` pauses both collection and reports while existing data continues to expire.
 
-Alert on drops, missing keys, truncation or unmatched starts after the export interval has settled. Compare `sampled_successes` with `linked_rest_successes`. The latter requires a matching successful REST operation and the applicable authorization checks. An exchange span alone cannot satisfy that check. SDK rejections have no API spans.
+### Read a completed week
 
-A failed console write produces a best-effort drop marker. The API emits `[:messijo, :oauth, :span, :dropped]` for local SDK failures or exclusions. Successful queueing cannot confirm ingestion. Run a known synthetic workflow and reconcile counts with stored transactions, independent API request metrics and provider ingestion limits. Withhold release on any unexplained gap.
+In Cloudflare's R2 dashboard select the environment's bucket and open the folder named for the UTC Monday that started the week. Download the files privately.
+
+- `2026-12-14/usage.csv` contains **all recorded totals**. The columns are `week`, `action`, `followed_by` and `contributions`. A blank `followed_by` means an individual action. No event-level data is available.
+- `2026-12-14/report.html` opens offline. It ranks up to ten actions and ten ordered pairs separately. Comparable prior counts come from the preceding CSV. Counts and changes cannot establish intent, conversion rates or user totals. Use a leading pair to identify a workflow to discuss with users.
+
+The first week starting December 14, 2026 has partial coverage. A legacy CSV has no counting marker. New archives mark a partial or transition week with `counting=transition` and ordinary weeks with `counting=all` in R2 metadata. Compare only consecutive full weeks using the same counting rule. A header-only CSV and an explicit no-data report mean no rows were available. Missing counts stay unknown. Each file expires 730 days after upload. A count can also appear as a comparison in the following week's report, which has its own expiration date. R2 cleanup is asynchronous.
+
+### Recover an interrupted run
+
+Check Cron Events after Monday's run. A missing file indicates an incomplete export. Tuesday reuses a saved CSV to generate missing HTML. Conditional writes protect completed files and their expiration dates. A failed read, foreign archive, malformed data or HTML without a CSV causes a failed event. Inspect access and binding names before retrying. If both runs fail, fix the issue and run the same scheduled handler again before the following Monday, when SQLite drops that week's source rows. The manual query below can still recover the totals during this interval. Keep accepted labels compatible with the last two weekly exports when retiring or renaming routes.
+
+## Verify totals manually
+
+1. In Cloudflare, open **Durable Objects** and select the intended Worker's `UsageCollector` namespace.
+2. Open [Data Studio](https://developers.cloudflare.com/durable-objects/observability/data-studio/) and enter the object name `weekly-v1`. Queries run against the deployed database.
+3. In **Query**, run the read-only [weekly query](../scripts/workflow-report.sql). Share only that completed week's rows. A blank second action indicates a single action.
+
+A contribution counts an account once for an action or pair within a window. The same account may count in multiple windows. Use these totals to inform tool design. One observation alone does not establish a recurring workflow.

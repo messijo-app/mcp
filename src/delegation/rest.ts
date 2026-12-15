@@ -49,14 +49,12 @@ export async function restCall(
       result = await performFetch(ctx, token, options);
     } catch (error) {
       if (!(error instanceof RestTransportError) || options.isMutation || attempt > 0) throw error;
-      options.invocation?.retry();
       continue;
     }
     if (result.status !== 401 && result.status !== 403) return result;
     ctx.dropCredentials();
     // No pre-execution guarantee across intermediaries, even for 401/403.
     if (options.isMutation || attempt > 0) return result;
-    options.invocation?.retry();
   }
 }
 

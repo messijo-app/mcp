@@ -4,13 +4,17 @@ export default defineWorkersConfig({
   test: {
     poolOptions: {
       workers: {
+        main: "./src/index.ts",
         singleWorker: true,
         miniflare: {
+          durableObjects: { USAGE: { className: "UsageCollector", useSQLite: true } },
+          r2Buckets: ["REPORTS"],
           compatibilityFlags: ["nodejs_compat"],
           compatibilityDate: "2025-09-06",
           // Test-time upstream base URLs point at fetchMock interceptors
           // (see test/doubles.ts); secrets are throwaway test values.
           bindings: {
+            WORKFLOW_DISABLED: "false",
             AUTH_BASE_URL: "https://auth.test",
             REST_API_BASE_URL: "https://api.test",
             MCP_RESOURCE_URL: "https://mcp.test/mcp",

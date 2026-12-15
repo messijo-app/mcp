@@ -8,6 +8,13 @@
   "preview_urls": false,
   "routes": [{ "pattern": "mcp.staging.messijo.com", "custom_domain": true }],
   "version_metadata": { "binding": "VERSION" },
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "messijo-mcp-reports-staging" }],
+  "triggers": { "crons": ["15 0 * * MON,TUE"] },
+  "secrets": { "required": ["MCP_WORKER_CLIENT_SECRET", "WORKFLOW_HMAC_KEY"] },
+  "durable_objects": {
+    "bindings": [{ "name": "USAGE", "class_name": "UsageCollector" }]
+  },
+  "migrations": [{ "tag": "usage-v1", "new_sqlite_classes": ["UsageCollector"] }],
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },
@@ -15,7 +22,7 @@
   },
   "vars": {
     "ENVIRONMENT": "staging",
-    "WORKFLOW_DISABLED": "true",
+    "WORKFLOW_DISABLED": "false",
     "AUTH_BASE_URL": "https://auth.staging.messijo.com",
     "REST_API_BASE_URL": "https://api.staging.messijo.com",
     "MCP_RESOURCE_URL": "https://mcp.staging.messijo.com/mcp",

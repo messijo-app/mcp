@@ -18,9 +18,18 @@ The Worker plays two OAuth roles simultaneously:
    introspect MCP tokens and to exchange them for short-lived
    `worker_backend` tokens (RFC 8693) used against `https://api.messijo.com`.
 
-The [workflow report](docs/workflow-analysis.md) counts tool calls in Cloudflare
-Workers Logs and links sampled requests to API transactions in Sentry.
-The two services control collection independently.
+Both Worker configurations enable aggregate MCP usage collection and disable
+automatic Cloudflare traces. A private Durable Object groups successful actions
+in memory for up to five minutes. The [weekly report](docs/workflow-analysis.md)
+counts each account once per action or adjacent pair per window. A single
+account can contribute a recognizable pattern. Keep the reports private.
+The database stores no individual calls, tokens, trace IDs,
+prompts, keywords, mentions or results. API diagnostics in Sentry are separate.
+
+The Monday schedule archives the completed UTC week in a private R2 bucket
+per environment. Each folder contains all recorded totals in `usage.csv`
+and a standalone `report.html`. Reports expire 730 days after upload.
+See [archive setup and recovery](docs/workflow-analysis.md#weekly-archive).
 
 ## Pinned contracts
 
@@ -52,7 +61,7 @@ recording compatibility evidence. A successful local check alone is insufficient
 
 ## Requirements
 
-- Node 24 for release verification and workflow reports
+- Node 24 for release verification
 - pnpm 9+
 - Wrangler 4 (installed as a dev dependency)
 
@@ -94,7 +103,7 @@ Base URLs (auth server, MCP resource, REST API) come from `vars` in
 pnpm test         # Vitest on the Workers runtime (vitest-pool-workers)
 pnpm test:watch
 pnpm typecheck
-pnpm test test/workflow-report.test.mjs
+pnpm test test/usage-*.test.ts test/workflow.test.ts
 node test/verify-release.mjs /path/to/api
 ```
 
@@ -125,6 +134,7 @@ Each deployment target has its own Wrangler configuration.
 | Production | `mcp-prod` | `wrangler.jsonc` | `mcp.messijo.com` |
 | Staging | `mcp-staging` | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
 
+Before deploying either target, [verify its private R2 bucket](docs/workflow-analysis.md#weekly-archive).
 Use `pnpm run deploy` for production only after the [release checks](docs/beta-release.md).
 Deploy the staging MCP Worker with a verified staging profile.
 
@@ -142,7 +152,7 @@ before deployment. This version of `wrangler whoami` reads the active
 directory profile and rejects `--profile`. Use `wrangler auth activate`
 in an isolated directory to check a named profile, then remove that
 binding with `wrangler auth deactivate`. Keep staging secrets separate.
-`mcp-staging` needs the staging API client secret and its own workflow key.
+`mcp-staging` needs the staging API client secret and, for analytics, its own workflow key.
 Preview URLs and workers.dev routes are disabled.
 
 The API server handles OAuth directly in both environments. In staging,
@@ -169,8 +179,8 @@ It uses no account credentials, follows no redirects and exits nonzero if any
 check fails. A 401 passes only where the request should be rejected.
 Once all checks pass, follow the signed-in walkthrough in the
 [release checklist](docs/beta-release.md).
-Both targets set `WORKFLOW_DISABLED=true`. Production also keeps Workers Logs
-off. Review access and retention before enabling collection. See the
+Both targets explicitly set `WORKFLOW_DISABLED="false"` and require their own
+workflow secret. Production keeps Workers Logs off. See the
 [collection controls](docs/workflow-analysis.md#collection-and-access).
 
 ## Secrets and configuration
@@ -181,7 +191,7 @@ secrets manager such as Doppler):
 | Secret | Purpose |
 | --- | --- |
 | `MCP_WORKER_CLIENT_SECRET` | Active 256-bit client secret for `client_secret_basic` (generate with the API repo's `scripts/generate-mcp-worker-secret.sh`) |
-| `WORKFLOW_HMAC_KEY` | Independent random 256-bit secret for workflow pseudonyms. See the [rotation and access policy](docs/workflow-analysis.md). |
+| `WORKFLOW_HMAC_KEY` | Independent random 256-bit secret for five-minute tokens. Required only for [aggregate collection](docs/workflow-analysis.md). |
 | `MCP_WORKER_CLIENT_SECRET_RETIRING` | Previous secret, accepted only during the rotation overlap |
 | `MCP_WORKER_CLIENT_SECRET_RETIRING_VALID_UNTIL` | Absolute Unix-seconds deadline for the retiring secret |
 

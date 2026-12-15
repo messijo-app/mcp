@@ -6,6 +6,9 @@ import { DelegationContext } from "./delegation/exchange";
 import { buildMcpServer } from "./mcp/server";
 import { observeCalls, type Invocation } from "./workflow";
 import { logEvent } from "./log";
+import { scheduled } from "./usage-export";
+
+export { UsageCollector } from "./usage-collector";
 
 const app = new Hono<AppEnv>();
 
@@ -79,7 +82,11 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
       enableJsonResponse: true,
     });
     await server.connect(transport);
-    observeCalls(transport, calls, c.env, requestId, auth.grant, c.req.header("traceparent"));
+    // The test harness can call app.request without an execution context.
+    let ctx: Pick<ExecutionContext, "waitUntil"> | undefined;
+    try { ctx = c.executionCtx; } catch { /* No background work in direct requests. */ }
+    observeCalls(transport, calls, c.env, requestId, auth.grant, c.req.header("traceparent"),
+      ctx?.waitUntil.bind(ctx));
     const response = await transport.handleRequest(c.req.raw, { parsedBody });
 
     logEvent("info", "mcp_request", {
@@ -91,24 +98,11 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
     // (per the SDK's stateless-mode guidance). Failures here are
     // inconsequential cleanup errors. When no ExecutionContext is
     // available (e.g. direct app.request() in tests), close inline.
-    try {
-      c.executionCtx.waitUntil(
-        Promise.resolve(transport.close())
-          .then(() => server.close())
-          .catch(() => {}),
-      );
-    } catch {
-      void Promise.resolve(transport.close())
-        .then(() => server.close())
-        .catch(() => {});
-    }
+    const cleanup = Promise.resolve(transport.close()).then(() => server.close()).catch(() => {});
+    try { ctx?.waitUntil(cleanup); } catch { /* Cleanup is already running. */ }
 
     return response;
   } catch {
-    for (const call of calls.values()) {
-      call.failed("transport");
-      await call.finish();
-    }
     logEvent("error", "mcp_request", {
       requestId,
       outcome: "transport_error",
@@ -127,4 +121,4 @@ app.on(["POST", "GET", "DELETE"], "/mcp", mcpAuthMiddleware, async (c) => {
   }
 });
 
-export default app;
+export default Object.assign(app, { scheduled });
