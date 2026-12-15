@@ -251,9 +251,10 @@ Worker-side Doppler/environment secrets:
 - Authorization-server base URL, MCP resource URL, and API base URL per
   environment.
 
-Never log tokens, codes, client secrets, or authorization headers. Use the
-[workflow allowlist](workflow-analysis.md) and daily keyed pseudonyms. Keep
-raw user, grant, client and organization IDs out of usage logs.
+Never log tokens, codes, client secrets, authorization headers or individual
+usage signals. The [aggregate collector](workflow-analysis.md) uses temporary
+tokens for five-minute windows and saves only weekly totals. A total can
+come from a single account, so treat rare combinations as sensitive.
 
 ## Rollout and kill-switch behavior
 

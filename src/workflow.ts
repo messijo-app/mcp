@@ -1,8 +1,8 @@
 import type { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { GrantContext } from "./auth/introspection";
 import type { Env } from "./env";
-import { logEvent } from "./log";
-import { findRoute, ROUTE_TABLE } from "./mcp/route-table";
+import { findRoute } from "./mcp/route-table";
+import { USAGE_OBJECT, WINDOW_MS } from "./usage-window";
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
@@ -32,58 +32,51 @@ export function traceContext(http: string | undefined, meta: unknown) {
   };
 }
 
-async function partition(env: Env, start: number, grant: GrantContext, org?: string) {
-  const secret = env.WORKFLOW_HMAC_KEY;
-  if (!secret || secret.length < 32) return {};
+/** Separate from diagnostic trace context. Nothing here is logged or retried. */
+async function recordUsage(env: Env, grant: GrantContext, org: string | null, action: string) {
+  const { WORKFLOW_HMAC_KEY: secret, ENVIRONMENT: environment, USAGE } = env;
+  if (env.WORKFLOW_DISABLED !== "false" || !USAGE || !secret || secret.length < 32 ||
+      (environment !== "production" && environment !== "staging") ||
+      !grant.user_id || !grant.grant_id || !grant.original_client_id) return;
+
+  const window = Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS;
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
   );
-  const day = new Date(start).toISOString().slice(0, 10);
-  async function digest(kind: string, value: string) {
-    const payload = JSON.stringify(["v1", env.ENVIRONMENT, day, kind, value]);
+  async function token(kind: string, ...parts: (string | null)[]) {
+    const payload = JSON.stringify(["usage-v2", environment, window, kind, ...parts]);
     const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(payload));
     return hex(new Uint8Array(mac, 0, 16));
   }
-  return {
-    grant_key: await digest("grant", grant.grant_id),
-    client_key: await digest("client", grant.original_client_id),
-    org_key: org ? await digest("org", org) : null,
-  };
+  const [keyTag, account, group] = await Promise.all([
+    token("window"), token("account", grant.user_id),
+    token("group", grant.user_id, grant.grant_id, grant.original_client_id, org),
+  ]);
+  // The common prefix changes each window. Never mix two signing keys in one tally.
+  const contributor = keyTag + account;
+  await USAGE.get(USAGE.idFromName(USAGE_OBJECT)).record({ window, group, contributor, action });
 }
 
-type Failure = "exchange" | "transport" | "internal";
-
-/** One per authenticated tools/call. Never retain raw arguments or the result. */
 export class Invocation {
-  private readonly start = Date.now();
-  private readonly id = crypto.randomUUID();
   private readonly span = hex(crypto.getRandomValues(new Uint8Array(8)));
   private readonly trace;
-  private readonly tool;
-  private readonly action;
-  private readonly scoped;
-  private org?: string;
-  private retries = 0;
-  private outcome = "validation";
+  private readonly route;
+  // undefined = unconfirmed, null = operation has no organization.
+  private organization?: string | null;
 
   constructor(
     private readonly env: Env,
     private readonly requestId: string,
     private readonly grant: GrantContext,
-    http: string | undefined,
+    httpParent?: string,
     params?: Record<string, unknown>,
   ) {
-    const name = params?.name;
-    const action = (params?.arguments as { action?: unknown } | undefined)?.action;
-    this.tool = typeof name === "string" && ROUTE_TABLE.some(r => r.tool === name) ? name : "unknown";
-    const route = typeof action === "string" ? findRoute(this.tool, action) : undefined;
-    this.action = route?.action ?? "unknown";
-    this.scoped = route?.pathParams.includes("organization_id") ?? false;
-    this.trace = traceContext(http, (params?._meta as { traceparent?: unknown })?.traceparent);
-    if (env.WORKFLOW_DISABLED !== "true") {
-      logEvent("info", "mcp.started", { call_id: this.id });
+    const action = (params?.arguments as { action?: unknown })?.action;
+    if (typeof params?.name === "string" && typeof action === "string") {
+      this.route = findRoute(params.name, action);
     }
+    this.trace = traceContext(httpParent, (params?._meta as { traceparent?: unknown })?.traceparent);
   }
 
   get headers() {
@@ -93,54 +86,28 @@ export class Invocation {
     };
   }
 
-  retry() { this.retries++; }
-  failed(failure: Failure) { this.outcome = failure; }
-
   restResult(status: number, org?: string) {
-    if (status >= 200 && status < 300) {
-      this.outcome = "ok";
-      // Only a successful scoped route and the introspected selection together
-      // authorize an organization key. An argument alone is never sufficient.
-      if (this.scoped && org && this.grant.organization_ids.includes(org)) this.org = org;
-    } else {
-      this.outcome = [401, 402, 403, 404, 422, 429].includes(status) ? `rest_${status}` : "rest_error";
-    }
+    if (!this.route || !(status >= 200 && status < 300)) return;
+    if (!this.route.pathParams.includes("organization_id")) this.organization = null;
+    else if (org && this.grant.organization_ids.includes(org)) this.organization = org;
   }
 
   async finish() {
-    if (this.env.WORKFLOW_DISABLED === "true") return;
-    const duration = Math.max(0, Date.now() - this.start);
-    const fields = {
-      version: 1,
-      environment: this.env.ENVIRONMENT ?? "local",
-      release: this.env.VERSION?.id ?? "local",
-      call_id: this.id,
-      request_id: this.requestId,
-      span_id: this.span,
-      ...this.trace,
-      started_at_ms: this.start,
-      duration_ms: duration,
-      tool: this.tool,
-      action: this.action,
-      outcome: this.outcome,
-      retries: this.retries,
-    };
+    if (!this.route || this.organization === undefined) return;
+    const { tool, action } = this.route;
+    const org = this.organization;
+    this.organization = undefined;
     try {
-      const keys = await partition(this.env, this.start, this.grant, this.org);
-      if (!keys.grant_key) logEvent("warn", "mcp.partition_unavailable");
-      // A single terminal record is also the manual tool span. Unsampled
-      // traces still have a terminal record, independent of API span export.
-      console.log(JSON.stringify({ event: "mcp.usage", ...fields, ...keys }));
+      await recordUsage(this.env, this.grant, org, tool + "." + action);
     } catch {
-      logEvent("error", "mcp.dropped", { call_id: this.id });
+      // Analytics is best effort. Do not log RPC errors, signals or per-call drop markers.
     }
   }
 }
 
 /**
- * Observe the public SDK transport boundary after connect. A tool callback
- * alone cannot see unknown tools or Zod rejections. RPC ids stay request-local
- * and are never exported. Dispatch can interleave for JSON-RPC batches.
+ * Match calls and responses at the SDK boundary. RPC IDs stay request-local
+ * even when dispatch interleaves for JSON-RPC batches.
  */
 export function observeCalls(
   transport: WebStandardStreamableHTTPServerTransport,
@@ -149,6 +116,7 @@ export function observeCalls(
   requestId: string,
   grant: GrantContext,
   httpParent?: string,
+  waitUntil?: (work: Promise<void>) => void,
 ) {
   const dispatch = transport.onmessage!;
   const send = transport.send.bind(transport);
@@ -163,7 +131,13 @@ export function observeCalls(
       const call = calls.get(message.id);
       if (call) {
         calls.delete(message.id);
-        await call.finish();
+        if ("result" in message && !message.result.isError && env.WORKFLOW_DISABLED === "false") {
+          const work = call.finish();
+          if (!waitUntil) await work;
+          else {
+            try { waitUntil(work); } catch { /* Never fail the tool on scheduler failure. */ }
+          }
+        }
       }
     }
     return send(message, options);

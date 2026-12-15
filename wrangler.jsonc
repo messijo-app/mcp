@@ -8,6 +8,13 @@
   "preview_urls": false,
   "routes": [{ "pattern": "mcp.messijo.com", "custom_domain": true }],
   "version_metadata": { "binding": "VERSION" },
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "messijo-mcp-reports-prod" }],
+  "triggers": { "crons": ["15 0 * * MON,TUE"] },
+  "secrets": { "required": ["MCP_WORKER_CLIENT_SECRET", "WORKFLOW_HMAC_KEY"] },
+  "durable_objects": {
+    "bindings": [{ "name": "USAGE", "class_name": "UsageCollector" }]
+  },
+  "migrations": [{ "tag": "usage-v1", "new_sqlite_classes": ["UsageCollector"] }],
   "observability": {
     "enabled": false,
     "logs": { "enabled": false, "invocation_logs": false },
@@ -15,7 +22,7 @@
   },
   "vars": {
     "ENVIRONMENT": "production",
-    "WORKFLOW_DISABLED": "true",
+    "WORKFLOW_DISABLED": "false",
     "AUTH_BASE_URL": "https://auth.messijo.com",
     "REST_API_BASE_URL": "https://api.messijo.com",
     "MCP_RESOURCE_URL": "https://mcp.messijo.com/mcp",

@@ -172,7 +172,6 @@ export function buildMcpServer(
               : error instanceof RestTransportError
                 ? "rest_transport"
                 : "internal";
-          invocation?.failed(error instanceof ExchangeError ? "exchange" : error instanceof RestTransportError ? "transport" : "internal");
           const message =
             error instanceof ExchangeError && error.failure === "concealed"
               ? "Authorization system is currently unavailable (OAuth routes concealed). Try again later."
