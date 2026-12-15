@@ -136,7 +136,44 @@ Each deployment target has its own Wrangler configuration.
 
 Before deploying either target, [verify its private R2 bucket](docs/workflow-analysis.md#weekly-archive).
 Use `pnpm run deploy` for production only after the [release checks](docs/beta-release.md).
-Deploy the staging MCP Worker with a verified staging profile.
+
+### Deploy staging from GitHub
+
+The [Staging Worker workflow](.github/workflows/staging.yml) checks pull requests
+targeting `staging` without Cloudflare credentials. A push to `staging` in
+`messijo-app/mcp` runs the same checks, then deploys that commit to `mcp-staging`
+with `wrangler.staging.jsonc`. Deployments run one at a time. A rerun stops if
+the branch already points to a newer commit. There is no deploy job for `main`,
+tags or pull requests. Keep Cloudflare Workers Builds disconnected for this
+Worker to avoid duplicate deployments.
+
+In the [GitHub deployment environment](https://github.com/messijo-app/mcp/settings/environments),
+restrict `mcp-staging` to the branch `staging` and configure these environment secrets.
+
+| Secret | Value |
+| --- | --- |
+| `MCP_STAGING_ACCOUNT_ID` | The Cloudflare account ID for Messijo |
+| `MCP_STAGING_API_TOKEN` | A dedicated [Wrangler deployment token](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) scoped to the Messijo account and the `messijo.com` zone |
+
+Workers Scripts edit access can affect other Workers in the same account.
+Review changes to the workflow and staging branch before merging. Keep the
+Worker's runtime secrets in Cloudflare. Never copy a local Wrangler login into GitHub.
+
+To supply the deployment token from a terminal, run this command and paste
+the token at the hidden prompt.
+
+```sh
+gh secret set MCP_STAGING_API_TOKEN --repo messijo-app/mcp --env mcp-staging
+```
+
+The deployment message includes the Git commit SHA. After upload, the workflow
+runs the [public staging checks](scripts/check-staging.mjs). A failed check
+after upload leaves the new version running. Inspect the active version before
+retrying or rolling back. After fixing a missing secret, rerun the failed job
+for the current staging tip.
+
+For a manual recovery, verify the staging profile and check out the intended
+commit before deploying.
 
 ```bash
 pnpm run deploy:staging --profile "$STAGING_PROFILE"
