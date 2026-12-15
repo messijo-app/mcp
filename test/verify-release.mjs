@@ -10,7 +10,7 @@ import { examples } from "./action-examples.ts";
 import { restDigest } from "../scripts/release-inputs.mjs";
 
 const api = process.argv[2];
-assert(api, "Usage: node test/verify-release.mjs /path/to/api");
+assert(api, "Usage: node test/verify-release.mjs --config-only | /path/to/api [marketing-dist]");
 for (const [config, domain, environment, worker] of [
   ["wrangler.staging.jsonc", "staging.messijo.com", "staging", "mcp-staging"],
   ["wrangler.jsonc", "messijo.com", "production", "mcp-prod"],
@@ -39,6 +39,10 @@ for (const [config, domain, environment, worker] of [
   assert.equal(vars.REST_API_BASE_URL, "https://api." + domain);
   assert.equal(vars.MCP_PUBLIC_BASE_URL, "https://mcp." + domain);
   assert.equal(vars.MCP_RESOURCE_URL, vars.MCP_PUBLIC_BASE_URL + "/mcp");
+}
+if (api === "--config-only") {
+  console.log("Staging and production Worker targets, domains, bindings and collection settings verified.");
+  process.exit(0);
 }
 for (const file of ["mcp-producer-contract-v1", "dashboard-producer-contract-v1", "dependency-proof-contract-v1"]) {
   const path = `test/fixtures/oauth/${file}.json`;

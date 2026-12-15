@@ -1,0 +1,72 @@
+name: Staging Worker
+
+on:
+  pull_request:
+    branches: [staging]
+  push:
+    branches: [staging]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - &pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10.34.10
+      - &install
+        run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test --silent
+      - run: node test/verify-report-buckets.mjs
+      - run: node test/verify-release.mjs --config-only
+      - run: pnpm exec wrangler deploy --config wrangler.staging.jsonc --dry-run
+
+  deploy:
+    needs: verify
+    if: github.repository == 'messijo-app/mcp' && github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: mcp-staging
+      url: https://mcp.staging.messijo.com
+    concurrency:
+      group: mcp-staging
+      cancel-in-progress: false
+    steps:
+      - *checkout
+      - *node
+      - *pnpm
+      - *install
+      - name: Reject superseded commits and stale reruns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "::error::The staging branch has moved. Deploy its latest commit."
+            exit 1
+          fi
+      - name: Deploy the staging Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.MCP_STAGING_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.MCP_STAGING_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing MCP_STAGING_ACCOUNT_ID in mcp-staging}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing MCP_STAGING_API_TOKEN in mcp-staging}"
+          pnpm exec wrangler deploy --config wrangler.staging.jsonc --keep-vars --message "staging $GITHUB_SHA"
+      - name: Verify the live staging endpoint
+        run: node scripts/check-discovery.mjs staging --extended
