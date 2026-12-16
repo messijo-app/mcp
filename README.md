@@ -62,13 +62,13 @@ recording compatibility evidence. A successful local check alone is insufficient
 ## Requirements
 
 - Node 24 for release verification
-- pnpm 10.26+ for the dependency build settings (CI uses 10.34.10)
+- pnpm 10.34.10, pinned in `package.json` for Corepack and Workers Builds
 - Wrangler 4.173.1 or later in the 4.x series (installed as a dev dependency)
 
 ## Setup
 
 ```bash
-pnpm install
+corepack pnpm install --frozen-lockfile
 ```
 
 ## Development
