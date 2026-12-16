@@ -21,6 +21,8 @@ Each account can contribute once per action and once per ordered pair of differe
 
 The collector drops stale signals and admits at most 4,096 groups per window. At the boundary it discards its in-memory grouping tables and adds every positive count to the weekly totals. Repeating an action in the next window adds another contribution. Capacity limits, restarts and failed deliveries can reduce counts. An absent row does not establish zero usage. There is no raw fallback, replay queue or cross-window deduplication.
 
+Both Workers use `durable_object_io_tasks_prevent_eviction` to keep the collector active until its five-minute timer fires, even after the last call returns. The [Cloudflare timer protection](https://developers.cloudflare.com/changelog/post/2026-10-01-pending-io-keep-alive/) keeps duration billing active while the timer is pending. A deployment or restart can still discard an unfinished window.
+
 ## Collection and access
 
 - Deploy each Worker's SQLite class migration and private `USAGE` binding with collection disabled first. A window timer can keep one object active for up to five minutes after the first accepted signal. Review [duration billing](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), storage permissions and recovery settings before activation.
@@ -36,9 +38,9 @@ Keep the `weekly-v1` object, SQLite namespace and `usage-v1` class migration. On
 
 ## Verify staging
 
-Use an isolated environment and a synthetic account. Verify the Worker version, active configuration and absence of automatic invocation logs and traces before testing. Inspect the database through Data Studio. On a fresh installation no table is expected until the first nonempty window closes.
+Use an isolated environment and a synthetic account. Verify the deployed Worker version, timer protection and absence of automatic invocation logs and traces. Record the current week's totals in Data Studio. On a fresh installation no table is expected until the first nonempty window closes.
 
-1. Within one UTC window call `organizations.list` once, `keywords.list` once and `keyword_events.list` twice. Use one grant and one selected organization. After the boundary, expect one contribution to each of the three actions and one to the pair `keywords.list` → `keyword_events.list`. Expect no pair between the organization lookup and scoped reads.
+1. In the first two minutes of a five-minute UTC window, call `organizations.list` once, `keywords.list` once and `keyword_events.list` twice. Use one grant and one selected organization. Leave the collector idle until the window closes. Avoid further calls and Data Studio queries during this interval so the timer must survive more than [140 seconds of inactivity](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/). After the boundary, verify one new contribution to each action and one to the pair `keywords.list` → `keyword_events.list`. Expect no pair between the organization lookup and scoped reads.
 2. In the next window, repeat the same calls. Verify that each of the four counts increases by one. Check that denied, failed or revoked requests add nothing.
 3. Repeat with diagnostic sampling off and on. Verify only weekly rows exist. Check synthetic canaries in operational logs and diagnostic spans separately. Never use customer data or copy secrets.
 4. Run the local Worker suite for window boundaries, overflow, failure isolation, token rotation, SQL schema, expiry and the SDK walkthrough.

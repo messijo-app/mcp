@@ -62,8 +62,8 @@ recording compatibility evidence. A successful local check alone is insufficient
 ## Requirements
 
 - Node 24 for release verification
-- pnpm 9+
-- Wrangler 4 (installed as a dev dependency)
+- pnpm 10.26+ for the dependency build settings (CI uses 10.34.10)
+- Wrangler 4.173.1 or later in the 4.x series (installed as a dev dependency)
 
 ## Setup
 

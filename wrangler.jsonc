@@ -3,7 +3,7 @@
   "name": "mcp-prod",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "durable_object_io_tasks_prevent_eviction"],
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "mcp.messijo.com", "custom_domain": true }],
