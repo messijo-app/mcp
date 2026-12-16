@@ -127,60 +127,31 @@ access is required. The suite covers:
 
 ## Deployment
 
-Each deployment target has its own Wrangler configuration.
+[Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
+deploys each Worker from its own branch of `messijo-app/mcp`. In each Worker's
+**Settings → Build**, use the repository root, Node 24 and the following settings.
+Cloudflare calls the branch that deploys to each Worker its *production branch*.
 
-| Target | Worker | Config | Domain |
-| --- | --- | --- | --- |
-| Production | `mcp-prod` | `wrangler.jsonc` | `mcp.messijo.com` |
-| Staging | `mcp-staging` | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
+| Worker | Production branch | Deploy command | Wrangler config | Domain |
+| --- | --- | --- | --- | --- |
+| `mcp-staging` | `staging` | `pnpm run deploy:staging` | `wrangler.staging.jsonc` | `mcp.staging.messijo.com` |
+| `mcp-prod` | `main` | `pnpm run deploy` | `wrangler.jsonc` | `mcp.messijo.com` |
 
-Before deploying either target, [verify its private R2 bucket](docs/workflow-analysis.md#weekly-archive).
-Use `pnpm run deploy` for production only after the [release checks](docs/beta-release.md).
+Set the build command to `pnpm run verify:build` for both Workers. It checks
+types, runs the tests and validates both configurations and the report bucket
+setup offline. Keep each Worker's runtime secrets in Cloudflare.
 
-### Deploy staging from GitHub
+The staging command passes `--config wrangler.staging.jsonc`. A bare
+`wrangler deploy` reads the production file, including the production routes,
+API URLs and report bucket. Changing the Worker name alone leaves those
+settings in place.
 
-The [Staging Worker workflow](.github/workflows/staging.yml) checks pull requests
-targeting `staging` without Cloudflare credentials. A push to `staging` in
-`messijo-app/mcp` runs the same checks, then deploys that commit to `mcp-staging`
-with `wrangler.staging.jsonc`. Deployments run one at a time. A rerun stops if
-the branch already points to a newer commit. There is no deploy job for `main`,
-tags or pull requests. Keep Cloudflare Workers Builds disconnected for this
-Worker to avoid duplicate deployments.
-
-In the [GitHub deployment environment](https://github.com/messijo-app/mcp/settings/environments),
-restrict `mcp-staging` to the branch `staging` and configure these environment secrets.
-
-| Secret | Value |
-| --- | --- |
-| `MCP_STAGING_ACCOUNT_ID` | The Cloudflare account ID for Messijo |
-| `MCP_STAGING_API_TOKEN` | A dedicated [Wrangler deployment token](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) scoped to the Messijo account and the `messijo.com` zone |
-
-Workers Scripts edit access can affect other Workers in the same account.
-Review changes to the workflow and staging branch before merging. Keep the
-Worker's runtime secrets in Cloudflare. Never copy a local Wrangler login into GitHub.
-
-To supply the deployment token from a terminal, run this command and paste
-the token at the hidden prompt.
-
-```sh
-gh secret set MCP_STAGING_API_TOKEN --repo messijo-app/mcp --env mcp-staging
-```
-
-The deployment message includes the Git commit SHA. After upload, the workflow
-runs the [public staging checks](scripts/check-staging.mjs). A failed check
-after upload leaves the new version running. Inspect the active version before
-retrying or rolling back. After fixing a missing secret, rerun the failed job
-for the current staging tip.
-
-For a manual recovery, verify the staging profile and check out the intended
-commit before deploying.
-
-```bash
-pnpm run deploy:staging --profile "$STAGING_PROFILE"
-```
-
-These assume DNS for the custom domain is managed in the same Cloudflare
-account (Wrangler creates the custom-domain route on first deploy).
+Before merging, [verify the private R2 buckets](docs/workflow-analysis.md#weekly-archive)
+and follow the [release checks](docs/beta-release.md). Merge changes into
+`staging` first. Verify the active version and run
+`node scripts/check-discovery.mjs staging --extended` before opening a
+`staging` → `main` PR. After promotion, verify the production version and run
+`node scripts/check-discovery.mjs production`.
 
 ### Provisioning staging
 
