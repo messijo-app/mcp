@@ -15,8 +15,10 @@ for (const [config, domain, environment, worker] of [
   ["wrangler.staging.jsonc", "staging.messijo.com", "staging", "mcp-staging"],
   ["wrangler.jsonc", "messijo.com", "production", "mcp-prod"],
 ]) {
-  const { name, routes, vars, workers_dev, preview_urls, version_metadata, observability,
+  const { name, compatibility_flags, routes, vars, workers_dev, preview_urls, version_metadata, observability,
     durable_objects, migrations, secrets, r2_buckets, triggers } = readConfig({ config });
+  assert(compatibility_flags?.includes("durable_object_io_tasks_prevent_eviction"),
+    `${config} must protect the five-minute collector timer from idle eviction`);
   assert.deepEqual(triggers.crons, ["15 0 * * MON,TUE"]);
   assert.deepEqual(r2_buckets, [{ binding: "REPORTS", bucket_name: "messijo-mcp-reports-" + (environment === "production" ? "prod" : "staging") }]);
   assert.equal(name, worker, `${config} must target the Worker serving mcp.${domain}`);
