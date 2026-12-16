@@ -10,20 +10,26 @@ import { examples } from "./action-examples.ts";
 import { restDigest } from "../scripts/release-inputs.mjs";
 
 const api = process.argv[2];
-assert(api, "Usage: node test/verify-release.mjs /path/to/api");
+assert(api, "Usage: node test/verify-release.mjs --config-only | /path/to/api [marketing-dist]");
 for (const [config, domain, environment, worker] of [
   ["wrangler.staging.jsonc", "staging.messijo.com", "staging", "mcp-staging"],
   ["wrangler.jsonc", "messijo.com", "production", "mcp-prod"],
 ]) {
-  const { name, routes, vars, workers_dev, preview_urls, version_metadata, observability } = readConfig({ config });
+  const { name, routes, vars, workers_dev, preview_urls, version_metadata, observability,
+    durable_objects, migrations, secrets, r2_buckets, triggers } = readConfig({ config });
+  assert.deepEqual(triggers.crons, ["15 0 * * MON,TUE"]);
+  assert.deepEqual(r2_buckets, [{ binding: "REPORTS", bucket_name: "messijo-mcp-reports-" + (environment === "production" ? "prod" : "staging") }]);
   assert.equal(name, worker, `${config} must target the Worker serving mcp.${domain}`);
   assert.equal(workers_dev, false);
   assert.equal(preview_urls, false);
   assert.equal(version_metadata.binding, "VERSION");
   assert.equal(observability.logs.invocation_logs, false);
   assert.equal(observability.traces.enabled, false);
+  assert.deepEqual(durable_objects.bindings, [{ name: "USAGE", class_name: "UsageCollector" }]);
+  assert.deepEqual(migrations[0].new_sqlite_classes, ["UsageCollector"]);
+  assert.deepEqual(secrets.required, ["MCP_WORKER_CLIENT_SECRET", "WORKFLOW_HMAC_KEY"]);
+  assert.equal(vars.WORKFLOW_DISABLED, "false", "Aggregate collection requires explicit opt-in");
   if (environment === "production") {
-    assert.equal(vars.WORKFLOW_DISABLED, "true");
     assert.equal(observability.enabled, false);
     assert.equal(observability.logs.enabled, false);
   }
@@ -33,6 +39,10 @@ for (const [config, domain, environment, worker] of [
   assert.equal(vars.REST_API_BASE_URL, "https://api." + domain);
   assert.equal(vars.MCP_PUBLIC_BASE_URL, "https://mcp." + domain);
   assert.equal(vars.MCP_RESOURCE_URL, vars.MCP_PUBLIC_BASE_URL + "/mcp");
+}
+if (api === "--config-only") {
+  console.log("Staging and production Worker targets, domains, bindings and collection settings verified.");
+  process.exit(0);
 }
 for (const file of ["mcp-producer-contract-v1", "dashboard-producer-contract-v1", "dependency-proof-contract-v1"]) {
   const path = `test/fixtures/oauth/${file}.json`;
@@ -94,6 +104,14 @@ if (dist) {
   const sitemap = read("sitemap.xml");
   const llms = read("llms.txt");
   const full = read("llms-full.txt");
+  for (const page of [read("solutions/mcp-server.md"), read("docs/mcp/usage.md"), full]) {
+    assert(!/usage telemetry is off/i.test(page), "Usage disclosure still describes collection as off");
+    assert(/weekly totals/i.test(page) && /one account/i.test(page)
+      && /five-minute window/i.test(page) && /recogniz/i.test(page), "Missing single-account privacy disclosure");
+    assert(!/five different accounts|five-account minimum|at least (five|5) accounts/i.test(page),
+      "Stale usage minimum in disclosure");
+    assert(/private (weekly )?reports[\s\S]*?two years/i.test(page), "Missing private report retention");
+  }
   const articles = ["connect", "tools", "usage", "troubleshooting"].map(name => "docs/mcp/" + name);
   for (const path of ["solutions/mcp-server", "docs/mcp", ...articles]) {
     assert(read(path + "/index.html").includes("MCP"), path);

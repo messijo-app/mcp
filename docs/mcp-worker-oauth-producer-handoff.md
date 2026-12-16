@@ -83,8 +83,8 @@ where present, remain authoritative.
 The Worker marks delegated requests with `x-messijo-mcp: 1` for redaction.
 It passes a request ID and W3C `traceparent` on token exchange and REST calls.
 The API uses the Worker span as the parent of sampled Sentry transactions.
-The [workflow report](workflow-analysis.md) joins those transactions to
-Worker usage records. Keep private OAuth audit records out of the report.
+The [workflow report](workflow-analysis.md) uses only weekly aggregate counts.
+Keep trace IDs, API transactions and private OAuth records out of analytics.
 
 ## Compatibility evidence and rollout
 

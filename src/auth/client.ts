@@ -43,7 +43,6 @@ export async function authServerPost(
   let response = await postForm(config, request, basicAuthHeader(config.clientSecret));
   if (response.status === 401 && isRotationWindowOpen(config)) {
     await response.body?.cancel();
-    request.invocation?.retry();
     response = await postForm(config, request, basicAuthHeader(config.retiringSecret!));
   }
   if (response.status === 401) {

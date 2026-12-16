@@ -26,6 +26,7 @@ optional for a Worker-only check. Include it before publishing the setup guide.
 ```sh
 pnpm typecheck
 pnpm test --silent
+node test/verify-report-buckets.mjs
 node test/verify-release.mjs /path/to/api /path/to/web/apps/marketing/dist
 pnpm exec wrangler deploy --config wrangler.staging.jsonc --dry-run
 pnpm exec wrangler deploy --config wrangler.jsonc --dry-run
@@ -46,10 +47,15 @@ Never copy credentials, grant IDs or response bodies into release notes.
 
 ## Before public setup
 
+Before deploying the scheduled Worker, verify both [private R2 buckets and
+their expiration rules](workflow-analysis.md#weekly-archive). Compare the
+deployed `REPORTS` binding and Cron Trigger with each Wrangler config. Keep
+the disclosure in draft until storage and the rest of the rollout are verified.
+
 1. Verify the target account, domain, Worker version, dashboard build and API
    release. Record the time and the running producer revision in the deployment
    record. Review [access and retention](workflow-analysis.md#collection-and-access)
-   for Workers Logs and Sentry before enabling either export.
+   for aggregate storage and the separate API diagnostics before enabling collection.
 2. Check the deployed dashboard and Worker against the producer fixtures,
    route policy, REST contract and organization selection. Only after each
    consumer passes, record its verified revision in the corresponding API
@@ -64,14 +70,15 @@ Never copy credentials, grant IDs or response bodies into release notes.
    `keyword_events.list` with an unread filter on the last call. Confirm the
    mention remains unread, the other organization stays hidden and a fresh
    request fails after revocation.
-5. Verify the [workflow report](workflow-analysis.md#run-the-report) against
-   stored Worker events and API transactions in Sentry. Expect three calls,
-   one organization lookup and two scoped reads. Check both authorization
-   outcomes and the parent span IDs. Repeat with and without a shared trace.
-   Investigate missing records or sensitive fields before continuing.
+5. In isolated staging, run the [aggregation check](workflow-analysis.md#verify-staging)
+   with a synthetic account. Check API trace continuity independently with
+   and without a shared trace. A count of one is expected. Investigate any
+   identifiers, content or per-call records in product analytics.
 6. Repeat the compatibility checks, `node scripts/check-discovery.mjs production`,
    the read-only walkthrough and telemetry checks on the production candidate
-   before publishing the website. Verify the landing page, setup guide,
+   before publishing the website. Match the usage disclosure to the live
+   collection switches, access and retention controls. Update the preview
+   wording if collection changes. Verify the landing page, setup guide,
    feedback link, sitemap, Markdown and both LLM indexes.
 
 ## Rollback
